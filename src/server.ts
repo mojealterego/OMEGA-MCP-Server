@@ -34,9 +34,9 @@ export function createOmegaMcpServer(
     description: "Return OMEGA MCP Server liveness and implementation status.",
     inputSchema: {},
     ...(transportMode === "stdio" ? {} : {
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["system.health"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "system.health"])
         ? undefined
-        : { scopes: ["system.health"] }
+        : { scopes: ["mcp.invoke", "system.health"] as const }
     })
   }, async () => ({
     content: [{ type: "text", text: JSON.stringify({
@@ -52,9 +52,9 @@ export function createOmegaMcpServer(
     description: "Return bounded scheduler, cache and HTTP latency statistics. No payloads or credentials are exposed.",
     inputSchema: {},
     ...(transportMode === "stdio" ? {} : {
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["runtime.read"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "runtime.read"])
         ? undefined
-        : { scopes: ["runtime.read"] }
+        : { scopes: ["mcp.invoke", "runtime.read"] as const }
     })
   }, async () => ({
     content: [{ type: "text", text: JSON.stringify({
@@ -68,9 +68,9 @@ export function createOmegaMcpServer(
     server.registerTool("omega_credentials_list", {
       description: "List credential identities, scopes, quotas and expiry. Never returns token material or token digests.",
       inputSchema: {},
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "credentials.manage"])
         ? undefined
-        : { scopes: ["credentials.manage"] }
+        : { scopes: ["mcp.invoke", "credentials.manage"] as const }
     }, async () => {
       try {
         return {
@@ -92,14 +92,19 @@ export function createOmegaMcpServer(
       description: "Issue a client bearer token with bounded scopes, expiry and quotas. The plaintext token is returned once and never stored.",
       inputSchema: {
         clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/),
-        scopes: z.array(z.enum(OMEGA_HTTP_SCOPES)).min(1).max(OMEGA_HTTP_SCOPES.length),
+        scopes: z.array(z.enum(OMEGA_HTTP_SCOPES))
+          .min(1)
+          .max(OMEGA_HTTP_SCOPES.length)
+          .refine(values => values.some(scope => scope !== "mcp.invoke"), {
+            message: "At least one capability scope is required."
+          }),
         expiresInSeconds: z.number().int().min(300).max(366 * 24 * 60 * 60).default(30 * 24 * 60 * 60),
         maxConcurrentRequests: z.number().int().min(1).max(64).default(4),
         maxRequestsPerMinute: z.number().int().min(1).max(6000).default(120)
       },
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "credentials.manage"])
         ? undefined
-        : { scopes: ["credentials.manage"] }
+        : { scopes: ["mcp.invoke", "credentials.manage"] as const }
     }, async ({ clientId, scopes, expiresInSeconds, maxConcurrentRequests, maxRequestsPerMinute }) => {
       try {
         const issued = await credentialManagerPort.issue({
@@ -129,9 +134,9 @@ export function createOmegaMcpServer(
       inputSchema: {
         clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/)
       },
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "credentials.manage"])
         ? undefined
-        : { scopes: ["credentials.manage"] }
+        : { scopes: ["mcp.invoke", "credentials.manage"] as const }
     }, async ({ clientId }) => {
       try {
         const issued = await credentialManagerPort.rotate(clientId);
@@ -155,9 +160,9 @@ export function createOmegaMcpServer(
       inputSchema: {
         clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/)
       },
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "credentials.manage"])
         ? undefined
-        : { scopes: ["credentials.manage"] }
+        : { scopes: ["mcp.invoke", "credentials.manage"] as const }
     }, async ({ clientId }) => {
       try {
         const revoked = await credentialManagerPort.revoke(clientId);
@@ -180,9 +185,9 @@ export function createOmegaMcpServer(
     description: "Run a bounded no-side-effect scheduler probe for latency and cancellation diagnostics.",
     inputSchema: { delayMs: z.number().int().min(0).max(1000).default(0) },
     ...(transportMode === "stdio" ? {} : {
-      scopeChallenge: () => hasRequiredScopes(authInfo, ["runtime.probe"])
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "runtime.probe"])
         ? undefined
-        : { scopes: ["runtime.probe"] }
+        : { scopes: ["mcp.invoke", "runtime.probe"] as const }
     })
   }, async ({ delayMs }) => {
     const started = performance.now();
