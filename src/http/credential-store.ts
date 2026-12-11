@@ -290,7 +290,7 @@ export class CredentialStore implements CredentialManagementPort {
     validateIssueInput(input);
     const safeInput: IssueCredentialInput = Object.freeze({
       ...input,
-      scopes: Object.freeze([...safeInput.scopes])
+      scopes: Object.freeze([...input.scopes])
     });
 
     return this.enqueue(async () => {
