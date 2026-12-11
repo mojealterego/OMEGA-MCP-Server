@@ -103,6 +103,7 @@ describe("HTTP configuration", () => {
     const withBootstrap = loadHttpConfig({ OMEGA_HTTP_CLIENTS_JSON: registry() });
     const withoutBootstrap = loadHttpConfig({});
     expect(withBootstrap.bootstrapClientCredentialsJson).toContain("newgpt-edge");
+    expect(withBootstrap.security.clients).toHaveLength(0);
     expect(withoutBootstrap.bootstrapClientCredentialsJson).toBe("");
     expect(withoutBootstrap.host).toBe("127.0.0.1");
   });
