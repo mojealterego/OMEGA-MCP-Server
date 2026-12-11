@@ -158,6 +158,7 @@ export function loadHttpConfig(
           throw new Error("Authority may configure at most eight replica peers");
         }
         const peerIds = new Set<string>();
+        const peerSecrets = new Set<string>();
         peers = parsed.map(value => {
           if (value === null || typeof value !== "object" || Array.isArray(value)) {
             throw new Error("Each credential replica peer must be an object");
@@ -192,10 +193,16 @@ export function loadHttpConfig(
           ) {
             throw new Error("Credential replica URL must be HTTPS and target the exact replication endpoint");
           }
-          if (typeof record.secret !== "string" || record.secret.length < 32 || record.secret.length > 4096) {
-            throw new Error("Each credential replica requires its own 32–4096 character pairwise secret");
+          if (
+            typeof record.secret !== "string" ||
+            record.secret.length < 32 ||
+            record.secret.length > 4096 ||
+            peerSecrets.has(record.secret)
+          ) {
+            throw new Error("Each credential replica requires a unique 32–4096 character pairwise secret");
           }
           peerIds.add(record.nodeId);
+          peerSecrets.add(record.secret);
           return Object.freeze({
             nodeId: record.nodeId,
             url: url.toString(),
