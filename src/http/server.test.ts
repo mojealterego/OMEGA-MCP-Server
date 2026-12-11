@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MemoryTelemetry } from "../core/telemetry.js";
 import { BoundedRuntimeMetrics } from "../core/metrics.js";
 import type { HttpRuntimeConfig } from "./config.js";
-import { parseClientCredentials } from "./clients.js";
+import { parseClientCredentials, type ClientCredential } from "./clients.js";
 import { configureHttpServerLimits, createProtectedHttpServer } from "./server.js";
 
 const token = "omega-protected-http-test-token-32-characters";
@@ -16,7 +16,8 @@ function createFixture(
   maxConcurrentRequests = 2,
   maxRequestsPerMinute = 60,
   handlerDelayMs = 0,
-  includeSecondClient = false
+  includeSecondClient = false,
+  credentialSource?: () => readonly ClientCredential[]
 ) {
   let handlerCalls = 0;
   let receivedAuth: unknown;
@@ -66,7 +67,7 @@ function createFixture(
         resolve();
       }, handlerDelayMs);
     });
-  }, telemetry, undefined, metrics);
+  }, telemetry, undefined, metrics, credentialSource);
   configureHttpServerLimits(server);
   return {
     server,
@@ -124,9 +125,10 @@ async function startFixture(
   maxConcurrentRequests = 2,
   maxRequestsPerMinute = 60,
   handlerDelayMs = 0,
-  includeSecondClient = false
+  includeSecondClient = false,
+  credentialSource?: () => readonly ClientCredential[]
 ) {
-  const fixture = createFixture(maxConcurrentRequests, maxRequestsPerMinute, handlerDelayMs, includeSecondClient);
+  const fixture = createFixture(maxConcurrentRequests, maxRequestsPerMinute, handlerDelayMs, includeSecondClient, credentialSource);
   fixtures.push(fixture);
   await new Promise<void>((resolve, reject) => {
     fixture.server.once("error", reject);
@@ -328,6 +330,57 @@ describe("protected HTTP server", () => {
       clientId: "newdex-edge",
       scopes: ["system.health"]
     });
+  });
+
+  it("accepts live token rotation and rejects the previous token without restarting", async () => {
+    let currentCredentials = parseClientCredentials(JSON.stringify([{
+      clientId: "newgpt-edge",
+      token,
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    }]), now);
+    const fixture = await startFixture(2, 60, 0, false, () => currentCredentials);
+
+    const beforeRotation = await send(fixture.port, validHeaders);
+    currentCredentials = parseClientCredentials(JSON.stringify([{
+      clientId: "newgpt-edge",
+      token: tokenB,
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    }]), now);
+
+    const oldToken = await send(fixture.port, validHeaders);
+    const newToken = await send(fixture.port, {
+      ...validHeaders,
+      authorization: "Bearer " + tokenB
+    });
+
+    expect(beforeRotation.status).toBe(200);
+    expect(oldToken.status).toBe(401);
+    expect(newToken.status).toBe(200);
+  });
+
+  it("revokes a client immediately from the live HTTP credential snapshot", async () => {
+    let currentCredentials = parseClientCredentials(JSON.stringify([{
+      clientId: "newgpt-edge",
+      token,
+      scopes: ["system.health"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    }]), now);
+    const fixture = await startFixture(2, 60, 0, false, () => currentCredentials);
+
+    const beforeRevoke = await send(fixture.port, validHeaders);
+    currentCredentials = Object.freeze([]);
+    const afterRevoke = await send(fixture.port, validHeaders);
+
+    expect(beforeRevoke.status).toBe(200);
+    expect(afterRevoke.status).toBe(401);
   });
 
   it("applies a per-client token bucket rate limit", async () => {
