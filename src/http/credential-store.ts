@@ -206,7 +206,9 @@ export class CredentialStore implements CredentialManagementPort {
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
       throw new Error("Credential state directory must be a real directory");
     }
-    await chmod(directory, 0o700);
+    if ((directoryStat.mode & 0o077) !== 0) {
+      throw new Error("Credential state directory permissions must not grant group or other access");
+    }
 
     const lockPath = absolutePath + ".lock";
     const nonce = randomUUID();
