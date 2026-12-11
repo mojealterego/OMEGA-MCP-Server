@@ -1,27 +1,36 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { HttpRuntimeConfig } from "./config.js";
-import { authorizeHttpRequest } from "./security.js";
+import { authorizeHttpRequest, type AuthenticatedClient } from "./security.js";
+import { ClientRequestLimiter } from "./limiter.js";
 import type { TelemetrySink } from "../core/telemetry.js";
 
 export type NodeMcpRequestHandler = (
-  request: IncomingMessage,
+  request: IncomingMessage & { auth?: AuthenticatedClient },
   response: ServerResponse
 ) => void | Promise<void>;
 
-function reject(response: ServerResponse, status: number, message: string): void {
+function reject(
+  response: ServerResponse,
+  status: number,
+  message: string,
+  retryAfterSeconds?: number
+): void {
   const body = message + "\n";
-  response.writeHead(status, {
+  const headers: Record<string, string> = {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
     "content-length": String(Buffer.byteLength(body))
-  });
+  };
+  if (retryAfterSeconds !== undefined) headers["retry-after"] = String(retryAfterSeconds);
+  response.writeHead(status, headers);
   response.end(body);
 }
 
 export function createProtectedHttpServer(
   config: HttpRuntimeConfig,
   nodeHandler: NodeMcpRequestHandler,
-  telemetry: TelemetrySink
+  telemetry: TelemetrySink,
+  limiter = new ClientRequestLimiter(config.security.clients)
 ): Server {
   return createServer((request, response) => {
     const requestTarget = request.url ?? "";
@@ -66,7 +75,42 @@ export function createProtectedHttpServer(
       }
     }
 
-    void nodeHandler(request, response);
+    const lease = limiter.acquire(decision.authInfo.clientId);
+    if (!lease.ok) {
+      reject(response, 429, "Client request limit exceeded", lease.retryAfterSeconds);
+      telemetry.emit({ event: "http_client_limit_" + lease.reason, outcome: "rejected" });
+      return;
+    }
+
+    const authenticatedRequest = request as IncomingMessage & { auth?: AuthenticatedClient };
+    authenticatedRequest.auth = decision.authInfo;
+
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      lease.release();
+    };
+    request.once("aborted", release);
+    response.once("close", release);
+
+    try {
+      void Promise.resolve(nodeHandler(authenticatedRequest, response))
+        .catch(() => {
+          telemetry.emit({ event: "http_dispatch_error", outcome: "error" });
+          if (!response.headersSent) {
+            reject(response, 500, "Internal server error");
+          } else {
+            response.destroy();
+          }
+        })
+        .finally(release);
+    } catch {
+      telemetry.emit({ event: "http_dispatch_error", outcome: "error" });
+      release();
+      if (!response.headersSent) reject(response, 500, "Internal server error");
+      else response.destroy();
+    }
   });
 }
 
