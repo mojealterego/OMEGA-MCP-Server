@@ -552,6 +552,7 @@ async function readBoundedResponseBody(
   const declaredLength = response.headers.get("content-length");
   if (declaredLength !== null) {
     if (!/^[0-9]+$/.test(declaredLength)) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error("Replication acknowledgement has an invalid Content-Length");
     }
     if (Number(declaredLength) > maxBytes) {
