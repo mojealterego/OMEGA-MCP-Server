@@ -49,7 +49,7 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpRuntim
   const maxRequestBodyBytes = integerEnv(env, "OMEGA_HTTP_MAX_BODY_BYTES", 1024 * 1024, 1024, 4 * 1024 * 1024);
   const bearerToken = env.OMEGA_HTTP_BEARER_TOKEN ?? "";
 
-  if (!/^[A-Za-z0-9._~+/-]{32,4096}=*$/.test(bearerToken)) {
+  if (!/^(?=.{32,4096}$)[A-Za-z0-9._~+/-]+=*$/.test(bearerToken)) {
     throw new Error("OMEGA_HTTP_BEARER_TOKEN must be a 32-4096 character bearer token");
   }
 
