@@ -31,6 +31,7 @@ export function createOmegaMcpServer(
 ): McpServer {
   const server = new McpServer({ name: "omega-mcp-server", version: "0.1.0" });
   const credentialManagerPort = credentialManager;
+  const credentialReplicationPort = credentialReplication;
 
   const triggerCredentialReplication = (): void => {
     if (credentialReplication === undefined) return;
@@ -198,7 +199,7 @@ export function createOmegaMcpServer(
     });
   }
 
-  if (transportMode === "streamable-http" && credentialReplication !== undefined) {
+  if (transportMode === "streamable-http" && credentialReplicationPort !== undefined) {
     server.registerTool("omega_credentials_sync", {
       description: "Publish the latest signed full credential snapshot to every configured replica. Failed peers remain pending and are retried by the authority worker.",
       inputSchema: {},
@@ -207,7 +208,7 @@ export function createOmegaMcpServer(
         : { scopes: ["mcp.invoke", "credentials.manage"] as const }
     }, async () => {
       try {
-        const result = await credentialReplication.syncNow();
+        const result = await credentialReplicationPort.syncNow();
         const pending = result.peers.filter(peer => peer.status === "pending").length;
         telemetry.emit({
           event: "credential_replication_manual",
