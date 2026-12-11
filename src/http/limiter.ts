@@ -1,6 +1,7 @@
 import type { ClientCredential } from "./clients.js";
 
 interface ClientLimiterState {
+  enabled: boolean;
   maxConcurrent: number;
   refillPerMs: number;
   capacity: number;
@@ -32,6 +33,7 @@ export class ClientRequestLimiter {
 
       if (existing === undefined) {
         this.clients.set(client.clientId, {
+          enabled: true,
           maxConcurrent: client.maxConcurrentRequests,
           refillPerMs: nextRefillPerMs,
           capacity: client.maxRequestsPerMinute,
@@ -43,6 +45,7 @@ export class ClientRequestLimiter {
       }
 
       if (
+        !existing.enabled ||
         existing.maxConcurrent !== client.maxConcurrentRequests ||
         existing.capacity !== client.maxRequestsPerMinute
       ) {
@@ -57,16 +60,22 @@ export class ClientRequestLimiter {
         existing.tokens = Math.min(existing.tokens, existing.capacity);
         existing.updatedAt = Math.max(existing.updatedAt, nowMs);
       }
+      existing.enabled = true;
     }
 
-    for (const clientId of this.clients.keys()) {
-      if (!incomingIds.has(clientId)) this.clients.delete(clientId);
+    for (const [clientId, state] of this.clients) {
+      if (!incomingIds.has(clientId)) {
+        state.enabled = false;
+        state.maxConcurrent = 0;
+        state.tokens = 0;
+        if (state.inFlight === 0) this.clients.delete(clientId);
+      }
     }
   }
 
   acquire(clientId: string, nowMs = Date.now()): ClientLeaseResult {
     const state = this.clients.get(clientId);
-    if (state === undefined) {
+    if (state === undefined || !state.enabled) {
       return { ok: false, reason: "concurrency", retryAfterSeconds: 1 };
     }
 
@@ -98,13 +107,16 @@ export class ClientRequestLimiter {
         if (released) return;
         released = true;
         state.inFlight = Math.max(0, state.inFlight - 1);
+        if (!state.enabled && state.inFlight === 0 && this.clients.get(clientId) === state) {
+          this.clients.delete(clientId);
+        }
       }
     };
   }
 
   snapshot(clientId: string): { readonly inFlight: number; readonly availableRateTokens: number } | undefined {
     const state = this.clients.get(clientId);
-    if (state === undefined) return undefined;
+    if (state === undefined || !state.enabled) return undefined;
     return {
       inFlight: state.inFlight,
       availableRateTokens: Math.max(0, Math.floor(state.tokens))
