@@ -98,6 +98,7 @@ export function createProtectedHttpServer(
       telemetry.emit({ event: "http_credential_registry_unavailable", outcome: "error" });
       return;
     }
+    limiter.sync(currentCredentials);
     const decision = authorizeHttpRequest(request.headers, {
       ...config.security,
       clients: currentCredentials
@@ -137,7 +138,6 @@ export function createProtectedHttpServer(
       }
     }
 
-    limiter.sync(currentCredentials);
     const lease = limiter.acquire(decision.authInfo.clientId);
     if (!lease.ok) {
       reject(response, 429, "Client request limit exceeded", lease.retryAfterSeconds);
