@@ -55,19 +55,19 @@ export function createProtectedHttpServer(
       return;
     }
 
+    const decision = authorizeHttpRequest(request.headers, config.security);
+    if (!decision.allowed) {
+      reject(response, decision.status, decision.status === 401 ? "Unauthorized" : "Forbidden");
+      telemetry.emit({ event: "http_auth_" + decision.reason, outcome: "rejected" });
+      return;
+    }
+
     if (
       request.method?.toUpperCase() === "POST" &&
       !isJsonContentType(request.headers["content-type"])
     ) {
       reject(response, 415, "Content-Type must be application/json");
       telemetry.emit({ event: "http_content_type_rejected", outcome: "rejected" });
-      return;
-    }
-
-    const decision = authorizeHttpRequest(request.headers, config.security);
-    if (!decision.allowed) {
-      reject(response, decision.status, decision.status === 401 ? "Unauthorized" : "Forbidden");
-      telemetry.emit({ event: "http_auth_" + decision.reason, outcome: "rejected" });
       return;
     }
 
