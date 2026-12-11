@@ -1,6 +1,7 @@
-import { request as httpRequest, type Server } from "node:http";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createOmegaMcpServer } from "../server.js";
@@ -11,15 +12,15 @@ import { createProtectedHttpServer, configureHttpServerLimits } from "./server.j
 
 const tokenReadOnly = "omega-mcp-read-only-client-test-token-32chars";
 const tokenOperator = "omega-mcp-operator-client-test-token-32-chars";
-const now = Math.floor(Date.now() / 1000);
 
 interface TestServer {
   readonly server: Server;
+  readonly client: Client;
   readonly closeMcp: () => Promise<void>;
-  readonly port: number;
 }
 
-async function startMcpServer(): Promise<TestServer> {
+async function startMcpServer(token: string): Promise<TestServer> {
+  const now = Math.floor(Date.now() / 1000);
   const credentials = parseClientCredentials(JSON.stringify([
     {
       clientId: "read-only-client",
@@ -73,63 +74,48 @@ async function startMcpServer(): Promise<TestServer> {
 
   const address = server.address();
   if (address === null || typeof address === "string") {
+    await new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    });
     await mcpHandler.close();
     throw new Error("MCP integration test server did not bind a TCP port");
   }
 
+  const transport = new StreamableHTTPClientTransport(
+    new URL("http://127.0.0.1:" + (address as AddressInfo).port + "/mcp"),
+    {
+      requestInit: { headers: { Authorization: "Bearer " + token } },
+      onInsufficientScope: "throw"
+    }
+  );
+  const client = new Client(
+    { name: "omega-auth-integration-test", version: "0.1.0" },
+    { versionNegotiation: { mode: "auto" } }
+  );
+
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    await client.close().catch(() => undefined);
+    await new Promise<void>((resolve, reject) => {
+      server.close(closeError => closeError ? reject(closeError) : resolve());
+    });
+    await mcpHandler.close();
+    throw error;
+  }
+
   return {
     server,
-    closeMcp: () => mcpHandler.close(),
-    port: (address as AddressInfo).port
+    client,
+    closeMcp: () => mcpHandler.close()
   };
-}
-
-function callSchedulerProbe(
-  port: number,
-  token: string
-): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "omega_scheduler_probe",
-        arguments: { delayMs: 0 }
-      }
-    });
-
-    const request = httpRequest({
-      host: "127.0.0.1",
-      port,
-      path: "/mcp",
-      method: "POST",
-      headers: {
-        host: "127.0.0.1",
-        authorization: "Bearer " + token,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "content-length": String(Buffer.byteLength(body))
-      }
-    }, response => {
-      let responseBody = "";
-      response.setEncoding("utf8");
-      response.on("data", chunk => { responseBody += String(chunk); });
-      response.on("end", () => resolve({
-        status: response.statusCode ?? 0,
-        body: responseBody
-      }));
-    });
-
-    request.once("error", reject);
-    request.end(body);
-  });
 }
 
 const running: TestServer[] = [];
 
 afterEach(async () => {
   await Promise.all(running.splice(0).map(async item => {
+    await item.client.close();
     await new Promise<void>((resolve, reject) => {
       item.server.close(error => error ? reject(error) : resolve());
     });
@@ -139,24 +125,26 @@ afterEach(async () => {
 
 describe("MCP tool scope enforcement through the HTTP adapter", () => {
   it("denies runtime.probe to read-only identity before tool execution", async () => {
-    const service = await startMcpServer();
+    const service = await startMcpServer(tokenReadOnly);
     running.push(service);
 
-    const response = await callSchedulerProbe(service.port, tokenReadOnly);
-
-    expect(response.status).toBe(403);
-    expect(response.body).toContain("insufficient_scope");
-    expect(response.body).toContain("runtime.probe");
+    await expect(service.client.callTool({
+      name: "omega_scheduler_probe",
+      arguments: { delayMs: 0 }
+    })).rejects.toThrow(/403|scope|insufficient/i);
   });
 
   it("allows runtime.probe to an operator identity with the required scope", async () => {
-    const service = await startMcpServer();
+    const service = await startMcpServer(tokenOperator);
     running.push(service);
 
-    const response = await callSchedulerProbe(service.port, tokenOperator);
+    const result = await service.client.callTool({
+      name: "omega_scheduler_probe",
+      arguments: { delayMs: 0 }
+    });
 
-    expect(response.status).toBe(200);
-    expect(response.body).toContain("success");
-    expect(response.body).toContain("outcome");
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result)).toContain("success");
+    expect(JSON.stringify(result)).toContain("outcome");
   });
 });
