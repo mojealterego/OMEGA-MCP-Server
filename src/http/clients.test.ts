@@ -9,7 +9,7 @@ function rawClient(overrides: Record<string, unknown> = {}) {
   return {
     clientId: "newgpt-edge",
     token: tokenA,
-    scopes: ["mcp.invoke", "system.health", "runtime.read"],
+    scopes: ["system.health", "runtime.read"],
     expiresAt: now + 3600,
     maxConcurrentRequests: 2,
     maxRequestsPerMinute: 60,
@@ -27,6 +27,7 @@ describe("HTTP client registry configuration", () => {
       maxConcurrentRequests: 2,
       maxRequestsPerMinute: 60
     });
+    expect(client?.scopes).toEqual(["mcp.invoke", "system.health", "runtime.read"]);
     expect(client?.tokenDigest).toHaveLength(64);
     expect(client?.tokenDigest).not.toContain(tokenA);
   });
