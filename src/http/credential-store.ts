@@ -321,6 +321,16 @@ export class CredentialStore implements CredentialManagementPort {
       if (current === undefined || current.expiresAt <= now) {
         throw new Error("Active credential not found");
       }
+      if (
+        current.scopes.includes("credentials.manage") &&
+        !this.credentials.some(credential =>
+          credential.clientId !== clientId &&
+          credential.expiresAt > now &&
+          credential.scopes.includes("credentials.manage")
+        )
+      ) {
+        throw new Error("Cannot rotate the last active credentials.manage client; issue a backup administrator first");
+      }
 
       const token = randomBytes(48).toString("base64url");
       const replacement: ClientCredential = Object.freeze({
@@ -359,8 +369,11 @@ export class CredentialStore implements CredentialManagementPort {
     return this.enqueue(async () => {
       if (this.closed) return;
       this.closed = true;
-      await this.lock.handle.close();
-      await CredentialStore.releaseLock(this.lock);
+      try {
+        await this.lock.handle.close();
+      } finally {
+        await CredentialStore.releaseLock(this.lock);
+      }
     });
   }
 
