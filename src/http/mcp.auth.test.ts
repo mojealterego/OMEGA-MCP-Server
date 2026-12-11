@@ -84,7 +84,10 @@ async function startMcpServer(): Promise<TestServer> {
   };
 }
 
-function callSchedulerProbe(port: number, token: string): Promise<{ status: number; body: string }> {
+function callSchedulerProbe(
+  port: number,
+  token: string
+): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({
       jsonrpc: "2.0",
@@ -95,41 +98,33 @@ function callSchedulerProbe(port: number, token: string): Promise<{ status: numb
         arguments: { delayMs: 0 }
       }
     });
+
     const request = httpRequest({
+      host: "127.0.0.1",
+      port,
+      path: "/mcp",
+      method: "POST",
+      headers: {
+        host: "127.0.0.1",
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "content-length": String(Buffer.byteLength(body))
+      }
+    }, response => {
+      let responseBody = "";
+      response.setEncoding("utf8");
+      response.on("data", chunk => { responseBody += String(chunk); });
+      response.on("end", () => resolve({
+        status: response.statusCode ?? 0,
+        body: responseBody
+      }));
+    });
+
+    request.once("error", reject);
     request.end(body);
   });
 }
-
-function createRequest(
-  port: number,
-  token: string,
-  body: string,
-  resolve: (value: { status: number; body: string }) => void,
-  reject: (error: Error) => void
-) {
-  return httpRequest({
-    host: "127.0.0.1",
-    port,
-    path: "/mcp",
-    method: "POST",
-    headers: {
-      host: "127.0.0.1",
-      authorization: "Bearer " + token,
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      "content-length": String(Buffer.byteLength(body))
-    }
-  }, response => {
-    let responseBody = "";
-    response.setEncoding("utf8");
-    response.on("data", chunk => { responseBody += String(chunk); });
-    response.on("end", () => resolve({
-      status: response.statusCode ?? 0,
-      body: responseBody
-    }));
-  }).on("error", reject);
-}
-
 
 const running: TestServer[] = [];
 
