@@ -73,6 +73,7 @@ async function startFixture(): Promise<CredentialAdminFixture> {
     maxRequestBodyBytes: 16 * 1024,
     credentialStorePath: statePath,
     bootstrapClientCredentialsJson: "",
+    replication: { role: "standalone", leaseSeconds: 45, peers: [] },
     security: {
       clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
