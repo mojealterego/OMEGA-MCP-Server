@@ -33,8 +33,11 @@ const fixtures: CredentialAdminFixture[] = [];
 function parseTextResult(result: {
   readonly content: readonly { readonly type: string; readonly text?: string }[];
 }): Record<string, unknown> {
-  const block = result.content.find(item => item.type === "text" && typeof item.text === "string");
-  if (block === undefined || block.text === undefined) {
+  const block = result.content.find(
+    (item): item is { readonly type: "text"; readonly text: string } =>
+      item.type === "text" && "text" in item && typeof item.text === "string"
+  );
+  if (block === undefined) {
     throw new Error("MCP tool did not return a text payload");
   }
   return JSON.parse(block.text) as Record<string, unknown>;
