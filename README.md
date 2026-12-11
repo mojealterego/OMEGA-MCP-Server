@@ -62,10 +62,62 @@ Relevant configuration:
 | `OMEGA_HTTP_ALLOWED_ORIGINS` | empty | Exact comma-separated serialized origins |
 | `OMEGA_HTTP_MAX_BODY_BYTES` | `1048576` | Request body limit (1 KiB–4 MiB) |
 | `OMEGA_HTTP_TLS_TERMINATED` | unset | Required operator attestation for non-loopback bind |
+| `OMEGA_CREDENTIAL_NODE_ROLE` | `standalone` | `standalone`, `authority` or read-only `replica` |
+| `OMEGA_CREDENTIAL_CLUSTER_ID` | unset | Stable cluster identifier for authority/replica roles |
+| `OMEGA_CREDENTIAL_NODE_ID` | unset | Stable unique node identifier |
+| `OMEGA_CREDENTIAL_AUTHORITY_NODE_ID` | node ID on authority | Pinned authority identity on replicas |
+| `OMEGA_CREDENTIAL_REPLICATION_SECRET` | unset | Replica-side pairwise HMAC secret; 32–4096 characters |
+| `OMEGA_CREDENTIAL_REPLICA_PEERS_JSON` | empty | Authority-only HTTPS replica list with unique per-replica secrets |
+| `OMEGA_CREDENTIAL_REPLICATION_LEASE_SECONDS` | `45` | Snapshot lease (15–300 seconds) |
+
 
 A non-loopback bind fails startup unless explicit Host and Origin allowlists and `OMEGA_HTTP_TLS_TERMINATED=true` are configured. This variable is an operator assertion, not an in-process TLS implementation. For edge/VPS deployment, terminate TLS at a trusted reverse proxy, firewall the application port so only that proxy can reach it, and do not trust or consume client-supplied forwarded headers. The application itself speaks plain HTTP and must not be published directly to the public Internet.
 
 The Node adapter and MCP handler both enforce the configured streamed request-body limit; an oversized declared `Content-Length` is rejected before the adapter. Host, Origin and current client authentication run before MCP handling. The verified identity is forwarded as MCP `authInfo`; tool-level scope challenges require the exact pair `mcp.invoke` plus `system.health` for `omega_health`, `mcp.invoke` plus `runtime.read` for `omega_runtime_stats`, `mcp.invoke` plus `runtime.probe` for `omega_scheduler_probe`, and `mcp.invoke` plus `credentials.manage` for credential administration tools. The stdio entrypoint remains a locally trusted process and does not use HTTP scopes. Credential administration tools are `omega_credentials_list`, `omega_credentials_issue`, `omega_credentials_rotate`, and `omega_credentials_revoke`. Plaintext credentials are generated with 48 cryptographically random bytes and returned only from issue/rotate once. Only SHA-256 digests are persisted. Rotation atomically replaces the digest so the old token is rejected on the next request; revocation removes the identity from the live snapshot and is effective for new HTTP requests without restart. Requests admitted before the durable revocation commit are allowed to settle; revocation does not forcibly interrupt an already dispatched operation. The store refuses to rotate or revoke the last active `credentials.manage` identity. Issue a backup administrator first so a lost one-time token response cannot lock out the entire control plane. The store uses an atomic file replacement, file and directory fsync where supported, restrictive file permissions, and a process lock. Only one process may own a given credential file. A process crash can leave a stale `.lock` file; after verifying that no server process owns the store, an operator must remove that lock file before restart. Each client also receives an in-memory token-bucket rate limit and maximum in-flight request count; rejected requests return `429` with `Retry-After`. Limits remain process-local and are not shared across multiple VPS replicas. The Node server also bounds header count and request/header timeouts. Runtime HTTP metrics expose total requests, in-flight work, outcome counters, and p50/p95/p99/mean/max latency from a fixed 2048-sample rolling window; outcome counters are cumulative for the process. The sample buffer is fixed at 2048 latency values per process and stores only duration numbers—never request paths, client IDs, tokens, payloads, or tool arguments. Metrics are process-local and are not aggregated across local/edge/VPS replicas. Measurements complete only when both the response and dispatched handler work have settled, so a client disconnect does not falsely free an in-flight metric.
+
+## Distributed credential control plane (Local / Edge / VPS)
+
+Credential replication is an explicit single-writer topology. One node is configured as \`authority\`; all other nodes are \`replica\` and cannot issue, rotate or revoke credentials locally. A replica accepts signed snapshots only from its pinned authority identity and only for its own node ID.
+
+Authority example (use a different random secret for every replica and inject secrets from a secret manager, not source control):
+
+\`\`\`bash
+export OMEGA_CREDENTIAL_NODE_ROLE=authority
+export OMEGA_CREDENTIAL_CLUSTER_ID=omega-production
+export OMEGA_CREDENTIAL_NODE_ID=vps-authority
+export OMEGA_CREDENTIAL_REPLICA_PEERS_JSON='[
+  {
+    "nodeId": "edge-01",
+    "url": "https://edge-01.example/internal/credentials/replicate",
+    "secret": "<unique-secret-for-edge-01>"
+  },
+  {
+    "nodeId": "local-01",
+    "url": "https://local-01.example/internal/credentials/replicate",
+    "secret": "<different-secret-for-local-01>"
+  }
+]'
+\`\`\`
+
+Replica example (the secret must exactly match the authority's entry for this node and must not be reused for another replica):
+
+\`\`\`bash
+export OMEGA_CREDENTIAL_NODE_ROLE=replica
+export OMEGA_CREDENTIAL_CLUSTER_ID=omega-production
+export OMEGA_CREDENTIAL_NODE_ID=edge-01
+export OMEGA_CREDENTIAL_AUTHORITY_NODE_ID=vps-authority
+export OMEGA_CREDENTIAL_REPLICATION_SECRET='<unique-secret-for-edge-01>'
+\`\`\`
+
+The authority publishes after successful credential mutations and refreshes the full snapshot every one-third of the configured lease. The \`omega_credentials_sync\` MCP tool also triggers a manual sync. A full snapshot contains token digests and bounded scopes/quotas only; it never contains plaintext bearer tokens. Each envelope and acknowledgement is HMAC-SHA-256 signed using a pairwise authority↔replica secret. The same secret is not shared across replicas. The replica endpoint is \`POST /internal/credentials/replicate\`, is separate from MCP bearer authentication, rejects browser \`Origin\`, checks the Host allowlist, and enforces a 256 KiB body limit plus an eight-request in-flight cap.
+
+Snapshots carry a monotonic credential generation. Lower generations are rejected; an equal generation is accepted only when its canonical credential state matches, in which case only the lease is refreshed; a changed state at the same generation is a conflict. Higher generations replace the complete local credential set atomically. The replica persists both the snapshot and lease expiry. When the lease expires, new MCP HTTP requests fail closed with \`503\` until a fresh valid snapshot arrives. Previously admitted handlers are not forcibly cancelled.
+
+The authority's durable credential file is the source of truth. Since every delivery is a complete snapshot, the publisher can reconstruct the latest state after restart and retries failed peers at the next refresh interval; intermediate mutation events are not needed. A peer that has been offline receives the newest state on reconnect. Replica nodes have independent local state files; there is no shared filesystem requirement.
+
+**Failover boundary:** automatic leader election, quorum, multi-primary writes and split-brain reconciliation are not implemented. Do not promote a replica by changing its environment while the old authority may still be active. A failover requires operator-controlled fencing of the old authority and a separately coordinated authority identity/secret reconfiguration. This design deliberately prefers temporary read unavailability over accepting stale credentials indefinitely or allowing two writers.
+
+For remote peers, expose the replica endpoint only through a trusted HTTPS reverse proxy, firewall the application port to the proxy, and preserve the exact configured Host header. The Node process itself still speaks HTTP behind that proxy; \`OMEGA_HTTP_TLS_TERMINATED=true\` remains an operator assertion, not an in-process TLS server. Pairwise HMAC authenticates replication payloads but is not a substitute for transport TLS or network isolation.
 
 ## Safety boundary
 
@@ -78,4 +130,4 @@ This initial release exposes only health and runtime introspection tools. Ecosys
 
 ## Status
 
-This is the first executable foundation, not a production deployment. Production deployment, OAuth authorization-server integration, multi-replica shared revocation/rate limiting, adapter implementations, load testing, and the Android device bridge remain gated work. The bootstrap JSON is only for first store creation; keep it in a secret manager or protected environment file and never commit it. The active store contains only SHA-256 token digests. The process does not consume subsequent changes to the bootstrap environment value; use the protected MCP credential tools for all post-bootstrap changes. The HTTP transport, client-scoped authorization, durable credential rotation/revocation and process-local metrics are implemented but have not yet been deployed or load-tested.
+This is the first executable foundation, not a production deployment. Production deployment, OAuth authorization-server integration, multi-primary consensus/failover, distributed rate limiting, adapter implementations, load testing, and the Android device bridge remain gated work. The single-authority signed snapshot path is implemented but has not yet been deployed or load-tested. The bootstrap JSON is only for first store creation; keep it in a secret manager or protected environment file and never commit it. The active store contains only SHA-256 token digests. The process does not consume subsequent changes to the bootstrap environment value; use the protected MCP credential tools for all post-bootstrap changes. The HTTP transport, client-scoped authorization, durable credential rotation/revocation and process-local metrics are implemented but have not yet been deployed or load-tested.
