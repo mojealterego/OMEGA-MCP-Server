@@ -56,8 +56,10 @@ export function loadHttpConfig(
   if (credentialStorePath.length > 1024 || credentialStorePath.includes("\\0")) {
     throw new Error("Invalid OMEGA_HTTP_CREDENTIAL_STORE_PATH");
   }
-  const clientsRaw = env.OMEGA_HTTP_CLIENTS_JSON ?? "";
-  const clients = parseClientCredentials(clientsRaw, nowEpochSeconds);
+  const clientsRaw = env.OMEGA_HTTP_CLIENTS_JSON?.trim() ?? "";
+  const clients = clientsRaw.length > 0
+    ? parseClientCredentials(clientsRaw, nowEpochSeconds)
+    : Object.freeze([] as ClientCredential[]);
 
   const configuredHosts = listEnv(env, "OMEGA_HTTP_ALLOWED_HOSTS");
   const configuredOrigins = listEnv(env, "OMEGA_HTTP_ALLOWED_ORIGINS");
