@@ -143,7 +143,8 @@ function validateCredential(value: unknown): ClientCredential {
 
 function validateCredentialSet(
   values: readonly unknown[],
-  nowEpochSeconds: number
+  nowEpochSeconds: number,
+  requireActiveManager = true
 ): readonly ClientCredential[] {
   if (values.length < 1 || values.length > MAX_CREDENTIALS) {
     throw new Error("Credential registry must contain 1–64 entries");
@@ -160,7 +161,7 @@ function validateCredentialSet(
     return credential;
   });
 
-  if (!credentials.some(credential =>
+  if (requireActiveManager && !credentials.some(credential =>
     credential.expiresAt > nowEpochSeconds && credential.scopes.includes("credentials.manage")
   )) {
     throw new Error("At least one active credentials.manage client is required");
@@ -274,7 +275,11 @@ export class CredentialStore implements CredentialManagementPort {
         if (role === "replica" && parsed.credentials.length === 0) {
           credentials = Object.freeze([]);
         } else {
-          credentials = validateCredentialSet(parsed.credentials, nowEpochSeconds);
+          credentials = validateCredentialSet(
+            parsed.credentials,
+            nowEpochSeconds,
+            role !== "replica"
+          );
         }
         generation = parsed.generation;
         replicationLeaseExpiresAt = parsed.replicationLeaseExpiresAt ?? 0;
