@@ -24,6 +24,11 @@ export interface CredentialReplicationIdentity {
   readonly leaseSeconds: number;
 }
 
+export interface CredentialReplicationStateSnapshot {
+  readonly generation: number;
+  readonly credentials: readonly ClientCredential[];
+}
+
 export interface CredentialReplicationPeer {
   readonly nodeId: string;
   readonly url: string;
@@ -54,8 +59,11 @@ export interface CredentialReplicationAck {
 }
 
 export interface CredentialReplicationSnapshotSource {
-  getGeneration(): number;
-  getCredentials(): readonly ClientCredential[];
+  getReplicationSnapshot(): CredentialReplicationStateSnapshot;
+}
+
+export interface CredentialReplicationSyncPort {
+  syncNow(): Promise<CredentialReplicationResult>;
 }
 
 export interface CredentialReplicationApplyPort {
@@ -84,7 +92,7 @@ export interface CredentialReplicationTransport {
 
 export class CredentialReplicationProtocolError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 409 | 410 | 413,
+    readonly status: 400 | 401 | 403 | 409 | 410 | 413 | 500,
     message: string
   ) {
     super(message);
@@ -405,6 +413,13 @@ export function verifyCredentialReplicationAck(
     throw new CredentialReplicationProtocolError(502, "Invalid replication acknowledgement schema");
   }
 
+  if (
+    !boundedInteger(input.generation, 0, Number.MAX_SAFE_INTEGER) ||
+    !boundedInteger(input.issuedAt, nowEpochSeconds - 60, nowEpochSeconds + 30) ||
+    (input.status !== "applied" && input.status !== "unchanged")
+  ) {
+    throw new CredentialReplicationProtocolError(502, "Replication acknowledgement fields are invalid");
+  }
   const payload = {
     version: ENVELOPE_VERSION as 1,
     clusterId: requireIdentifier(input.clusterId, "ack cluster ID"),
@@ -587,7 +602,8 @@ export class CredentialReplicationPublisher {
   }
 
   async syncNow(): Promise<CredentialReplicationResult> {
-    const generation = this.source.getGeneration();
+    const snapshotState = this.source.getReplicationSnapshot();
+    const generation = snapshotState.generation;
     if (this.running) {
       return {
         generation,
@@ -597,7 +613,7 @@ export class CredentialReplicationPublisher {
 
     this.running = true;
     try {
-      const credentials = this.source.getCredentials();
+      const credentials = snapshotState.credentials;
       const results = await Promise.all(this.peers.map(async peer => {
         const snapshot = createCredentialReplicationSnapshot({
           clusterId: this.identity.clusterId,
