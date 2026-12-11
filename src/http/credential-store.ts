@@ -104,9 +104,10 @@ function validateCredential(value: unknown): ClientCredential {
     value.scopes.length < 1 ||
     value.scopes.length > VALID_SCOPES.size ||
     value.scopes.some(scope => typeof scope !== "string" || !VALID_SCOPES.has(scope)) ||
-    new Set(value.scopes).size !== value.scopes.length
+    new Set(value.scopes).size !== value.scopes.length ||
+    !value.scopes.some(scope => scope !== "mcp.invoke")
   ) {
-    throw new Error("Persisted credential has invalid scopes");
+    throw new Error("Persisted credential has invalid scopes; at least one capability scope is required");
   }
   if (!boundedInteger(value.expiresAt, 1, 4_102_444_800)) {
     throw new Error("Persisted credential has an invalid expiry timestamp");
