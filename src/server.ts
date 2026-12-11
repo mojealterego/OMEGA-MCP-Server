@@ -28,6 +28,7 @@ export function createOmegaMcpServer(
   credentialManager?: CredentialManagementPort
 ): McpServer {
   const server = new McpServer({ name: "omega-mcp-server", version: "0.1.0" });
+  const credentialManagerPort = credentialManager;
 
   server.registerTool("omega_health", {
     description: "Return OMEGA MCP Server liveness and implementation status.",
@@ -63,7 +64,7 @@ export function createOmegaMcpServer(
     }) }]
   }));
 
-  if (transportMode === "streamable-http" && credentialManager !== undefined) {
+  if (transportMode === "streamable-http" && credentialManagerPort !== undefined) {
     server.registerTool("omega_credentials_list", {
       description: "List credential identities, scopes, quotas and expiry. Never returns token material or token digests.",
       inputSchema: {},
@@ -74,8 +75,8 @@ export function createOmegaMcpServer(
       try {
         return {
           content: [{ type: "text", text: JSON.stringify({
-            generation: credentialManager.getGeneration(),
-            credentials: credentialManager.list().map(item => ({
+            generation: credentialManagerPort.getGeneration(),
+            credentials: credentialManagerPort.list().map(item => ({
               ...item,
               status: item.expiresAt > Math.floor(Date.now() / 1000) ? "active" : "expired"
             }))
@@ -101,7 +102,7 @@ export function createOmegaMcpServer(
         : { scopes: ["credentials.manage"] }
     }, async ({ clientId, scopes, expiresInSeconds, maxConcurrentRequests, maxRequestsPerMinute }) => {
       try {
-        const issued = await credentialManager.issue({
+        const issued = await credentialManagerPort.issue({
           clientId,
           scopes,
           expiresInSeconds,
@@ -133,7 +134,7 @@ export function createOmegaMcpServer(
         : { scopes: ["credentials.manage"] }
     }, async ({ clientId }) => {
       try {
-        const issued = await credentialManager.rotate(clientId);
+        const issued = await credentialManagerPort.rotate(clientId);
         telemetry.emit({ event: "credential_rotate", outcome: "success" });
         return {
           content: [{ type: "text", text: JSON.stringify({
@@ -159,7 +160,7 @@ export function createOmegaMcpServer(
         : { scopes: ["credentials.manage"] }
     }, async ({ clientId }) => {
       try {
-        const revoked = await credentialManager.revoke(clientId);
+        const revoked = await credentialManagerPort.revoke(clientId);
         telemetry.emit({ event: "credential_revoke", outcome: "success" });
         return {
           content: [{ type: "text", text: JSON.stringify({
