@@ -2,13 +2,14 @@ import {
   normalizeConfiguredHostname,
   normalizeConfiguredOrigin
 } from "./security.js";
+import { parseClientCredentials, type ClientCredential } from "./clients.js";
 
 export interface HttpRuntimeConfig {
   readonly host: string;
   readonly port: number;
   readonly maxRequestBodyBytes: number;
   readonly security: {
-    readonly bearerToken: string;
+    readonly clients: readonly ClientCredential[];
     readonly allowedHostnames: ReadonlySet<string>;
     readonly allowedOrigins: ReadonlySet<string>;
   };
@@ -23,10 +24,10 @@ function integerEnv(
 ): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
-  if (!/^[0-9]+$/.test(raw)) throw new Error(`Invalid integer configuration: ${name}`);
+  if (!/^[0-9]+$/.test(raw)) throw new Error("Invalid integer configuration: " + name);
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new Error(`Configuration out of range: ${name}`);
+    throw new Error("Configuration out of range: " + name);
   }
   return value;
 }
@@ -35,7 +36,7 @@ function listEnv(env: NodeJS.ProcessEnv, name: string): string[] {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return [];
   const values = raw.split(",").map(value => value.trim());
-  if (values.some(value => value.length === 0)) throw new Error(`Invalid list configuration: ${name}`);
+  if (values.some(value => value.length === 0)) throw new Error("Invalid list configuration: " + name);
   return [...new Set(values)];
 }
 
@@ -43,23 +44,26 @@ function isLoopback(host: string): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
 }
 
-export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpRuntimeConfig {
+export function loadHttpConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  nowEpochSeconds = Math.floor(Date.now() / 1000)
+): HttpRuntimeConfig {
   const host = env.OMEGA_HTTP_HOST?.trim() || "127.0.0.1";
   const port = integerEnv(env, "OMEGA_HTTP_PORT", 8787, 1, 65535);
   const maxRequestBodyBytes = integerEnv(env, "OMEGA_HTTP_MAX_BODY_BYTES", 1024 * 1024, 1024, 4 * 1024 * 1024);
-  const bearerToken = env.OMEGA_HTTP_BEARER_TOKEN ?? "";
-
-  if (!/^(?=.{32,4096}$)[A-Za-z0-9._~+/-]+=*$/.test(bearerToken)) {
-    throw new Error("OMEGA_HTTP_BEARER_TOKEN must be a 32-4096 character bearer token");
-  }
+  const clientsRaw = env.OMEGA_HTTP_CLIENTS_JSON ?? "";
+  const clients = parseClientCredentials(clientsRaw, nowEpochSeconds);
 
   const configuredHosts = listEnv(env, "OMEGA_HTTP_ALLOWED_HOSTS");
   const configuredOrigins = listEnv(env, "OMEGA_HTTP_ALLOWED_ORIGINS");
   const remoteBind = !isLoopback(host);
 
   if (remoteBind) {
-    if (configuredHosts.length === 0 || configuredOrigins.length === 0 ||
-        env.OMEGA_HTTP_TLS_TERMINATED !== "true") {
+    if (
+      configuredHosts.length === 0 ||
+      configuredOrigins.length === 0 ||
+      env.OMEGA_HTTP_TLS_TERMINATED !== "true"
+    ) {
       throw new Error("Non-loopback HTTP bind requires explicit host/origin allowlists and OMEGA_HTTP_TLS_TERMINATED=true");
     }
   }
@@ -75,6 +79,6 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpRuntim
     host,
     port,
     maxRequestBodyBytes,
-    security: Object.freeze({ bearerToken, allowedHostnames, allowedOrigins })
+    security: Object.freeze({ clients, allowedHostnames, allowedOrigins })
   });
 }
