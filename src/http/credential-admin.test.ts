@@ -230,6 +230,11 @@ describe("credential management through MCP Streamable HTTP", () => {
 
     const issuedToken = issued.token as string;
     const issuedClient = await connectAdditionalClient(service, issuedToken);
+    await expect(issuedClient.callTool({
+      name: "omega_credentials_list",
+      arguments: {}
+    })).rejects.toThrow(/403|scope|insufficient/i);
+
     const healthBeforeRotation = await issuedClient.callTool({
       name: "omega_health",
       arguments: {}
@@ -262,6 +267,8 @@ describe("credential management through MCP Streamable HTTP", () => {
       arguments: { clientId: "newgpt-edge" }
     }));
     expect(revokeResult.status).toBe("revoked");
+    expect(typeof revokeResult.generation).toBe("number");
+    expect((revokeResult.generation as number)).toBeGreaterThan(0);
 
     await expect(rotatedClient.callTool({
       name: "omega_health",
