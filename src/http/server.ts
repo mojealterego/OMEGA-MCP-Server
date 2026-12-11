@@ -4,6 +4,7 @@ import type { HttpRuntimeConfig } from "./config.js";
 import { authorizeHttpRequest, type AuthenticatedClient } from "./security.js";
 import { ClientRequestLimiter } from "./limiter.js";
 import type { TelemetrySink } from "../core/telemetry.js";
+import type { ClientCredential } from "./clients.js";
 import { runtimeMetrics, type BoundedRuntimeMetrics, type RequestMetricOutcome } from "../core/metrics.js";
 
 export type NodeMcpRequestHandler = (
@@ -35,7 +36,8 @@ export function createProtectedHttpServer(
   nodeHandler: NodeMcpRequestHandler,
   telemetry: TelemetrySink,
   limiter = new ClientRequestLimiter(config.security.clients),
-  metrics: BoundedRuntimeMetrics = runtimeMetrics
+  metrics: BoundedRuntimeMetrics = runtimeMetrics,
+  credentialSource: () => readonly ClientCredential[] = () => config.security.clients
 ): Server {
   return createServer((request, response) => {
     const finishMetric = metrics.begin();
@@ -88,7 +90,18 @@ export function createProtectedHttpServer(
       return;
     }
 
-    const decision = authorizeHttpRequest(request.headers, config.security);
+    let currentCredentials: readonly ClientCredential[];
+    try {
+      currentCredentials = credentialSource();
+    } catch {
+      reject(response, 503, "Credential registry unavailable");
+      telemetry.emit({ event: "http_credential_registry_unavailable", outcome: "error" });
+      return;
+    }
+    const decision = authorizeHttpRequest(request.headers, {
+      ...config.security,
+      clients: currentCredentials
+    });
     if (!decision.allowed) {
       reject(
         response,
@@ -124,6 +137,7 @@ export function createProtectedHttpServer(
       }
     }
 
+    limiter.sync(currentCredentials);
     const lease = limiter.acquire(decision.authInfo.clientId);
     if (!lease.ok) {
       reject(response, 429, "Client request limit exceeded", lease.retryAfterSeconds);
