@@ -394,6 +394,9 @@ export class CredentialStore implements CredentialManagementPort {
 
   private async commit(credentials: readonly ClientCredential[]): Promise<void> {
     const nextGeneration = this.generation + 1;
+    if (!Number.isSafeInteger(nextGeneration)) {
+      throw new Error("Credential registry generation is exhausted");
+    }
     await CredentialStore.persistState(this.statePath, credentials, nextGeneration);
     this.credentials = credentials;
     this.generation = nextGeneration;
