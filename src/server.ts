@@ -45,7 +45,7 @@ export function createOmegaMcpServer(
   }));
 
   server.registerTool("omega_runtime_stats", {
-    description: "Return bounded scheduler and cache statistics. No payloads or credentials are exposed.",
+    description: "Return bounded scheduler, cache and HTTP latency statistics. No payloads or credentials are exposed.",
     inputSchema: {},
     ...(transportMode === "stdio" ? {} : {
       scopeChallenge: () => hasRequiredScopes(authInfo, ["runtime.read"])
