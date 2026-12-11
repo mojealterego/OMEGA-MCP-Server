@@ -84,7 +84,7 @@ export function parseClientCredentials(
       throw new Error("Every OMEGA HTTP client token must contain 32–4096 bearer-safe characters");
     }
     if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > OMEGA_HTTP_SCOPES.length) {
-      throw new Error("Every OMEGA HTTP client must have 1–3 scopes");
+      throw new Error("Every OMEGA HTTP client must have 1–4 scopes");
     }
     if (scopes.some(scope => typeof scope !== "string" || !SCOPE_SET.has(scope)) ||
         new Set(scopes).size !== scopes.length) {
