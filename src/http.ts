@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   })();
 
   const credentialStore = await CredentialStore.open(
-    config.security.clients,
+    config.bootstrapClientCredentialsJson,
     config.credentialStorePath
   );
 
