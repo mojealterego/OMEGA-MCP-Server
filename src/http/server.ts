@@ -42,6 +42,7 @@ export function createProtectedHttpServer(
     let metricFinished = false;
     let dispatched = false;
     let handlerSettled = false;
+    let responseSettled = false;
     let responseOutcome: RequestMetricOutcome | undefined;
     const completeMetric = (outcome: RequestMetricOutcome): void => {
       if (metricFinished) return;
@@ -49,17 +50,19 @@ export function createProtectedHttpServer(
       finishMetric(outcome);
     };
     const tryCompleteMetric = (): void => {
-      if (responseOutcome !== undefined && (!dispatched || handlerSettled)) {
+      if (responseSettled && responseOutcome !== undefined && (!dispatched || handlerSettled)) {
         completeMetric(responseOutcome);
       }
     };
     response.once("finish", () => {
+      responseSettled = true;
       const status = response.statusCode;
       responseOutcome = status >= 500 ? "error" : status >= 400 ? "rejected" : "success";
       tryCompleteMetric();
     });
     response.once("close", () => {
       if (!response.writableFinished) {
+        responseSettled = true;
         responseOutcome = "aborted";
         tryCompleteMetric();
       }
