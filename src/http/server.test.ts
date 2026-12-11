@@ -225,7 +225,7 @@ describe("protected HTTP server", () => {
   });
 
   it("does not release concurrency when a client disconnects before server work settles", async () => {
-    const fixture = await startFixture(1, 60, 0);
+    const telemetry = new MemoryTelemetry();
     let resolveWork: (() => void) | undefined;
     let handlerCallsForAbortTest = 0;
     let handlerStarted: (() => void) | undefined;
@@ -257,11 +257,14 @@ describe("protected HTTP server", () => {
         response.writeHead(200, { "content-type": "text/plain" });
         response.end("released");
       },
-      fixture.telemetry
+      telemetry
     );
     fixtures.push({
-      ...fixture,
-      server: nonCooperativeServer
+      server: nonCooperativeServer,
+      telemetry,
+      getHandlerCalls: () => handlerCallsForAbortTest,
+      getReceivedAuth: () => undefined,
+      waitForHandler: () => started
     });
     await new Promise<void>((resolve, reject) => {
       nonCooperativeServer.once("error", reject);
@@ -279,10 +282,11 @@ describe("protected HTTP server", () => {
     request.destroy();
     const denied = await send(port, validHeaders);
     expect(denied.status).toBe(429);
-    expect(fixture.getHandlerCalls()).toBe(0);
+    expect(handlerCallsForAbortTest).toBe(1);
     resolveWork?.();
     const afterSettle = await send(port, validHeaders);
     expect(afterSettle.status).toBe(200);
+    expect(handlerCallsForAbortTest).toBe(2);
   });
 
   it("isolates rate and concurrency quotas between distinct client identities", async () => {
