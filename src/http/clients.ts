@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 export const OMEGA_HTTP_SCOPES = [
   "system.health",
   "runtime.read",
-  "runtime.probe"
+  "runtime.probe",
+  "credentials.manage"
 ] as const;
 
 export type OmegaHttpScope = (typeof OMEGA_HTTP_SCOPES)[number];
