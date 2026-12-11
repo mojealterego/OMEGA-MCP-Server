@@ -3,10 +3,21 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createOmegaMcpServer } from "./server.js";
 import { loadHttpConfig, type HttpRuntimeConfig } from "./http/config.js";
 import { CredentialStore } from "./http/credential-store.js";
+import {
+  CredentialReplicationPublisher,
+  createCredentialReplicationHttpHandler
+} from "./http/replication.js";
 import { configureHttpServerLimits, createProtectedHttpServer } from "./http/server.js";
 import { StderrTelemetry } from "./core/telemetry.js";
 
 const telemetry = new StderrTelemetry();
+
+function requireReplicationValue(value: string | undefined, label: string): string {
+  if (value === undefined || value.length === 0) {
+    throw new Error("Missing required replication setting: " + label);
+  }
+  return value;
+}
 
 async function main(): Promise<void> {
   const config: HttpRuntimeConfig = (() => {
@@ -21,13 +32,49 @@ async function main(): Promise<void> {
 
   const credentialStore = await CredentialStore.open(
     config.bootstrapClientCredentialsJson,
-    config.credentialStorePath
+    config.credentialStorePath,
+    { role: config.replication.role }
   );
+
+  let publisher: CredentialReplicationPublisher | undefined;
   let closeMcpHandler: () => Promise<void> = async () => undefined;
 
   try {
+    const replicationIdentity = config.replication.role === "standalone"
+      ? undefined
+      : {
+          clusterId: requireReplicationValue(config.replication.clusterId, "clusterId"),
+          nodeId: requireReplicationValue(config.replication.nodeId, "nodeId"),
+          authorityNodeId: requireReplicationValue(config.replication.authorityNodeId, "authorityNodeId"),
+          leaseSeconds: config.replication.leaseSeconds
+        };
+
+    if (
+      config.replication.role === "authority" &&
+      replicationIdentity !== undefined &&
+      config.replication.peers.length > 0
+    ) {
+      publisher = new CredentialReplicationPublisher(
+        replicationIdentity,
+        config.replication.peers,
+        credentialStore
+      );
+    }
+
+    const replicationHandler = config.replication.role === "replica" && replicationIdentity !== undefined
+      ? createCredentialReplicationHttpHandler({
+          identity: replicationIdentity,
+          secret: requireReplicationValue(config.replication.signingSecret, "signingSecret")
+        }, credentialStore)
+      : undefined;
+
     const mcpHandler = createMcpHandler(
-      context => createOmegaMcpServer("streamable-http", context.authInfo, credentialStore),
+      context => createOmegaMcpServer(
+        "streamable-http",
+        context.authInfo,
+        credentialStore,
+        publisher
+      ),
       {
         maxRequestBodySize: config.maxRequestBodyBytes,
         onerror: () => telemetry.emit({ event: "http_mcp_handler_error", outcome: "error" })
@@ -46,7 +93,8 @@ async function main(): Promise<void> {
       telemetry,
       undefined,
       undefined,
-      () => credentialStore.getCredentials()
+      () => credentialStore.getCredentialsForAuthentication(),
+      replicationHandler
     );
     configureHttpServerLimits(httpServer);
 
@@ -55,12 +103,14 @@ async function main(): Promise<void> {
       httpServer.listen(config.port, config.host, resolve);
     });
 
+    publisher?.start();
+
     process.stderr.write(
       "OMEGA MCP Streamable HTTP listening on " + config.host + ":" + config.port + "/mcp\n"
     );
     process.stderr.write(
-      "Credential registry generation " + credentialStore.getGeneration() +
-      " loaded from protected local state.\n"
+      "Credential node role: " + config.replication.role +
+      "; generation " + credentialStore.getGeneration() + ".\n"
     );
 
     let shuttingDown = false;
@@ -68,6 +118,7 @@ async function main(): Promise<void> {
       if (shuttingDown) return;
       shuttingDown = true;
       process.stderr.write("OMEGA MCP HTTP shutting down (" + signal + ")\n");
+      publisher?.stop();
 
       await new Promise<void>(resolve => {
         if (!httpServer.listening) {
@@ -99,6 +150,7 @@ async function main(): Promise<void> {
       });
     });
   } catch (error) {
+    publisher?.stop();
     await closeMcpHandler().catch(() => undefined);
     await credentialStore.close().catch(() => undefined);
     throw error;
