@@ -387,6 +387,30 @@ describe("protected HTTP server", () => {
     expect(afterRevoke.status).toBe(401);
   });
 
+  it("blocks new requests after revocation while admitted work settles normally", async () => {
+    let currentCredentials = parseClientCredentials(JSON.stringify([{
+      clientId: "newgpt-edge",
+      token,
+      scopes: ["system.health"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    }]), now);
+    const fixture = await startFixture(2, 60, 120, false, () => currentCredentials);
+
+    const inFlightRequest = send(fixture.port, validHeaders);
+    await fixture.waitForHandler();
+    currentCredentials = Object.freeze([]);
+
+    const afterRevoke = await send(fixture.port, validHeaders);
+    const admittedResponse = await inFlightRequest;
+
+    expect(afterRevoke.status).toBe(401);
+    expect(admittedResponse.status).toBe(200);
+    expect(fixture.getHandlerCalls()).toBe(1);
+    expect(fixture.metrics.snapshot().inFlight).toBe(0);
+  });
+
   it("applies a per-client token bucket rate limit", async () => {
     const fixture = await startFixture(2, 1, 0);
     const firstResponse = await send(fixture.port, validHeaders);
