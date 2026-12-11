@@ -118,7 +118,7 @@ describe("durable credential store", () => {
     const input = {
       clientId: "parallel-client",
       scopes: ["system.health"] as const,
-      expiresAt: Math.floor(Date.now() / 1000) + 7200,
+      expiresInSeconds: 7200,
       maxConcurrentRequests: 2,
       maxRequestsPerMinute: 60
     };
