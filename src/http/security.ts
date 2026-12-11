@@ -21,15 +21,28 @@ function singleHeader(value: string | readonly string[] | undefined): string | u
 }
 
 function hostnameFromAuthority(authority: string): string | undefined {
-  if (authority.length === 0 || authority.length > 300 ||
-      !/^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?$/.test(authority)) {
+  if (
+    authority.length === 0 ||
+    authority.length > 300 ||
+    !/^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?$/.test(authority)
+  ) {
     return undefined;
   }
+
   try {
-    const url = new URL(`http://${authority}`);
-    if (url.username !== "" || url.password !== "" || url.pathname !== "/" ||
-        url.search !== "" || url.hash !== "") return undefined;
-    if (url.port !== "" && (Number(url.port) < 1 || Number(url.port) > 65535)) return undefined;
+    const url = new URL("http://" + authority);
+    if (
+      url.username !== "" ||
+      url.password !== "" ||
+      url.pathname !== "/" ||
+      url.search !== "" ||
+      url.hash !== ""
+    ) {
+      return undefined;
+    }
+    if (url.port !== "" && (Number(url.port) < 1 || Number(url.port) > 65535)) {
+      return undefined;
+    }
     return url.hostname.toLowerCase();
   } catch {
     return undefined;
@@ -38,12 +51,20 @@ function hostnameFromAuthority(authority: string): string | undefined {
 
 function normalizedOrigin(origin: string): string | undefined {
   if (origin.length === 0 || origin.length > 512) return undefined;
+
   try {
     const url = new URL(origin);
-    if ((url.protocol !== "http:" && url.protocol !== "https:") ||
-        url.username !== "" || url.password !== "" ||
-        url.pathname !== "/" || url.search !== "" || url.hash !== "" ||
-        url.origin !== origin) return undefined;
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.pathname !== "/" ||
+      url.search !== "" ||
+      url.hash !== "" ||
+      url.origin !== origin
+    ) {
+      return undefined;
+    }
     return url.origin;
   } catch {
     return undefined;
@@ -78,8 +99,16 @@ export function authorizeHttpRequest(
   }
 
   const authorization = singleHeader(headers.authorization);
-  const match = authorization?.match(/^Bearer ([A-Za-z0-9._~+/-]+=*)$/);
-  const candidate = match?.[1] ?? "";\n  if (match === null || candidate.length < 32 || candidate.length > 4096 ||\n      !tokenMatches(candidate, policy.bearerToken)) {
+  const match = authorization === undefined
+    ? null
+    : /^Bearer ([A-Za-z0-9._~+/-]+=*)$/.exec(authorization);
+  const candidate = match?.[1] ?? "";
+  if (
+    match === null ||
+    candidate.length < 32 ||
+    candidate.length > 4096 ||
+    !tokenMatches(candidate, policy.bearerToken)
+  ) {
     return { allowed: false, status: 401, reason: "authorization" };
   }
 
@@ -87,8 +116,11 @@ export function authorizeHttpRequest(
 }
 
 export function normalizeConfiguredHostname(value: string): string {
-  const hostname = hostnameFromAuthority(value);
-  if (hostname === undefined || value.includes(":") && !value.startsWith("[")) {
+  const authority = value.includes(":") && !value.startsWith("[")
+    ? "[" + value + "]"
+    : value;
+  const hostname = hostnameFromAuthority(authority);
+  if (hostname === undefined) {
     throw new Error("Invalid OMEGA_HTTP_ALLOWED_HOSTS entry");
   }
   return hostname;
@@ -96,6 +128,8 @@ export function normalizeConfiguredHostname(value: string): string {
 
 export function normalizeConfiguredOrigin(value: string): string {
   const origin = normalizedOrigin(value);
-  if (origin === undefined) throw new Error("Invalid OMEGA_HTTP_ALLOWED_ORIGINS entry");
+  if (origin === undefined) {
+    throw new Error("Invalid OMEGA_HTTP_ALLOWED_ORIGINS entry");
+  }
   return origin;
 }
