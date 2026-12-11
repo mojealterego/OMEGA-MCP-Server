@@ -25,7 +25,7 @@ const VALID_SCOPES = new Set<string>([
 export interface CredentialSummary {
   readonly clientId: string;
   readonly scopes: readonly OmegaHttpScope[];
-  readonly expiresInSeconds: number;
+  readonly expiresAt: number;
   readonly maxConcurrentRequests: number;
   readonly maxRequestsPerMinute: number;
 }
@@ -33,7 +33,7 @@ export interface CredentialSummary {
 export interface IssueCredentialInput {
   readonly clientId: string;
   readonly scopes: readonly OmegaHttpScope[];
-  readonly expiresAt: number;
+  readonly expiresInSeconds: number;
   readonly maxConcurrentRequests: number;
   readonly maxRequestsPerMinute: number;
 }
