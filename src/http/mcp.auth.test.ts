@@ -124,6 +124,21 @@ afterEach(async () => {
 });
 
 describe("MCP tool scope enforcement through the HTTP adapter", () => {
+  it("allows runtime.read to read-only identity", async () => {
+    const service = await startMcpServer(tokenReadOnly);
+    running.push(service);
+
+    const result = await service.client.callTool({
+      name: "omega_runtime_stats",
+      arguments: {}
+    });
+
+    expect(result.isError).not.toBe(true);
+    const serialized = JSON.stringify(result);
+    expect(serialized).toContain("scheduler");
+    expect(serialized).toContain("cache");
+  });
+
   it("denies runtime.probe to read-only identity before tool execution", async () => {
     const service = await startMcpServer(tokenReadOnly);
     running.push(service);
