@@ -19,7 +19,7 @@ const config: HttpRuntimeConfig = (() => {
 })();
 
 const mcpHandler = createMcpHandler(
-  () => createOmegaMcpServer("streamable-http"),
+  context => createOmegaMcpServer("streamable-http", context.authInfo),
   {
     maxRequestBodySize: config.maxRequestBodyBytes,
     onerror: () => telemetry.emit({ event: "http_mcp_handler_error", outcome: "error" })
