@@ -330,6 +330,27 @@ describe("durable credential store", () => {
     await reopened.close();
   });
 
+  it("rejects opening a replica's durable store under a different replica node ID", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-node-id-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const replicaOptions = {
+      role: "replica" as const,
+      clusterId: "omega-prod",
+      nodeId: "edge-01",
+      authorityNodeId: "vps-authority"
+    };
+    const replica = await CredentialStore.open("", statePath, replicaOptions);
+    openStores.push(replica);
+    await replica.applyReplicatedSnapshot(initialCredentials(), 0, Math.floor(Date.now() / 1000) + 60);
+    await replica.close();
+
+    await expect(CredentialStore.open("", statePath, {
+      ...replicaOptions,
+      nodeId: "edge-02"
+    })).rejects.toThrow(/identity mismatch/);
+  });
+
   it("binds the durable store to its role and cluster identity", async () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-store-identity-"));
     directories.push(directory);
