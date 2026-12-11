@@ -73,6 +73,12 @@ describe("HTTP client registry configuration", () => {
     ]), now)).toThrow(/unknown or duplicate scope/);
   });
 
+  it("rejects a baseline-only scope set without a capability", () => {
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ scopes: ["mcp.invoke"] })
+    ]), now)).toThrow(/at least one capability scope/);
+  });
+
   it("rejects unsafe quotas and unknown configuration fields", () => {
     expect(() => parseClientCredentials(JSON.stringify([
       rawClient({ maxConcurrentRequests: 65 })
