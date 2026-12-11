@@ -46,6 +46,7 @@ async function startMcpServer(token: string): Promise<TestServer> {
     maxRequestBodyBytes: 16 * 1024,
     credentialStorePath: ".test-state/unused.json",
     bootstrapClientCredentialsJson: "",
+    replication: { role: "standalone", leaseSeconds: 45, peers: [] },
     security:
       clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
