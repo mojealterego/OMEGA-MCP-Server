@@ -124,7 +124,11 @@ describe("durable credential store", () => {
     });
 
     expect(authorize(store, issued.token)).toBe(true);
-    expect(store.list().some(item => item.clientId === "newgpt-edge")).toBe(true);
+    expect(store.list().some(item =>
+      item.clientId === "newgpt-edge" &&
+      item.scopes.includes("mcp.invoke") &&
+      item.scopes.includes("system.health")
+    )).toBe(true);
     const persisted = await readFile(statePath, "utf8");
     expect(persisted).not.toContain(issued.token);
     await store.close();
@@ -180,7 +184,7 @@ describe("durable credential store", () => {
     const issued = await pending;
     const listed = store.list().find(item => item.clientId === "snapshot-client");
     expect(issued.clientId).toBe("snapshot-client");
-    expect(listed?.scopes).toEqual(["system.health"]);
+    expect(listed?.scopes).toEqual(["mcp.invoke", "system.health"]);
     expect(issued.expiresAt - Math.floor(Date.now() / 1000)).toBeGreaterThan(1700);
     expect(store.list().some(item => item.clientId === "mutated-client")).toBe(false);
     await store.close();
