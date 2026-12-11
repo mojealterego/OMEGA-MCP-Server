@@ -144,10 +144,10 @@ describe("credential replication protocol", () => {
   });
 
   it("resynchronizes a newer generation after an in-flight publish", async () => {
-    const firstStarted = new Promise<void>(resolve => { firstStartedResolve = resolve; });
-    const secondStarted = new Promise<number>(resolve => { secondStartedResolve = resolve; });
     let firstStartedResolve: (() => void) | undefined;
     let secondStartedResolve: ((generation: number) => void) | undefined;
+    const firstStarted = new Promise<void>(resolve => { firstStartedResolve = resolve; });
+    const secondStarted = new Promise<number>(resolve => { secondStartedResolve = resolve; });
     let releaseFirst: (() => void) | undefined;
     let generation = 7;
 
