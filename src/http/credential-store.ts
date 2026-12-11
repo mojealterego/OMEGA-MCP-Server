@@ -50,6 +50,7 @@ export interface RevokedCredential {
 }
 
 export interface CredentialManagementPort {
+  getGeneration(): number;
   list(): readonly CredentialSummary[];
   issue(input: IssueCredentialInput): Promise<IssuedCredential>;
   rotate(clientId: string): Promise<IssuedCredential>;
