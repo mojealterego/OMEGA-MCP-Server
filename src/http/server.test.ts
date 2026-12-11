@@ -52,7 +52,7 @@ function createFixture(
     maxRequestBodyBytes: 8,
     credentialStorePath: ".test-state/unused.json",
     bootstrapClientCredentialsJson: "",
-    security:
+    security: {
       clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
       allowedOrigins: new Set(["https://console.example"])
