@@ -9,7 +9,7 @@ Capability server for the OMEGA ecosystem. It is designed as a bounded adapter p
 - Bounded scheduler with deadlines, cancellation, queue limits, and per-key serialization.
 - Revision/scope-aware in-memory cache for read-only results.
 - Redacted structured telemetry (never records arguments or tool output).
-- Runtime health and scheduler statistics tools.
+- Runtime health, scheduler and bounded HTTP latency statistics (p50/p95/p99) tools.
 - Deterministic unit tests for limits, scheduler, cache, redaction, and tool policy.
 
 ## Requirements
@@ -64,7 +64,7 @@ Relevant configuration:
 
 A non-loopback bind fails startup unless explicit Host and Origin allowlists and `OMEGA_HTTP_TLS_TERMINATED=true` are configured. This variable is an operator assertion, not an in-process TLS implementation. For edge/VPS deployment, terminate TLS at a trusted reverse proxy, firewall the application port so only that proxy can reach it, and do not trust or consume client-supplied forwarded headers. The application itself speaks plain HTTP and must not be published directly to the public Internet.
 
-The Node adapter and MCP handler both enforce the configured streamed request-body limit; an oversized declared `Content-Length` is rejected before the adapter. Host, Origin and client authentication run before MCP handling. The verified identity is forwarded as MCP `authInfo`; tool-level scope challenges apply `system.health` to `omega_health`, `runtime.read` to `omega_runtime_stats`, and `runtime.probe` to `omega_scheduler_probe`. The stdio entrypoint remains a locally trusted process and does not use HTTP scopes. Each client also receives an in-memory token-bucket rate limit and maximum in-flight request count; rejected requests return `429` with `Retry-After`. Limits are process-local and are not shared across multiple VPS replicas. The Node server also bounds header count and request/header timeouts. Rejections and errors are recorded without request bodies, tokens, client identities, or tool arguments.
+The Node adapter and MCP handler both enforce the configured streamed request-body limit; an oversized declared `Content-Length` is rejected before the adapter. Host, Origin and client authentication run before MCP handling. The verified identity is forwarded as MCP `authInfo`; tool-level scope challenges apply `system.health` to `omega_health`, `runtime.read` to `omega_runtime_stats`, and `runtime.probe` to `omega_scheduler_probe`. The stdio entrypoint remains a locally trusted process and does not use HTTP scopes. Each client also receives an in-memory token-bucket rate limit and maximum in-flight request count; rejected requests return `429` with `Retry-After`. Limits are process-local and are not shared across multiple VPS replicas. The Node server also bounds header count and request/header timeouts. Runtime HTTP metrics expose total requests, in-flight work, outcome counters, and p50/p95/p99/mean/max latency from a fixed 2048-sample rolling window; outcome counters are cumulative for the process. The sample buffer is fixed-size and stores only duration numbers—never request paths, client IDs, tokens, payloads, or tool arguments. Measurements complete only when both the response and dispatched handler work have settled, so a client disconnect does not falsely free an in-flight metric.
 
 ## Safety boundary
 
