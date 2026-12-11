@@ -117,7 +117,7 @@ export function loadHttpConfig(
     if (
       clusterIdRaw.length > 0 ||
       nodeIdRaw.length > 0 ||
-      authorityNodeIdRaw.length > 0 && nodeIdRaw.length > 0 ||
+      env.OMEGA_CREDENTIAL_AUTHORITY_NODE_ID?.trim().length > 0 ||
       peersRaw.length > 0 ||
       signingSecret.length > 0
     ) {
