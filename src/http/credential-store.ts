@@ -53,6 +53,16 @@ export type CredentialStoreRole = "standalone" | "authority" | "replica";
 
 export interface CredentialStoreOptions {
   readonly role?: CredentialStoreRole;
+  readonly clusterId?: string;
+  readonly nodeId?: string;
+  readonly authorityNodeId?: string;
+}
+
+interface DurableStoreIdentity {
+  readonly role: CredentialStoreRole;
+  readonly clusterId?: string;
+  readonly nodeId?: string;
+  readonly authorityNodeId?: string;
 }
 
 export type ReplicatedSnapshotResult = "applied" | "unchanged";
@@ -203,7 +213,7 @@ export class CredentialStore implements CredentialManagementPort {
   private constructor(
     private readonly statePath: string,
     private readonly lock: LockHandle,
-    private readonly role: CredentialStoreRole,
+    private readonly storeIdentity: DurableStoreIdentity,
     initialCredentials: readonly ClientCredential[],
     generation: number,
     private replicationLeaseExpiresAt: number
@@ -219,6 +229,38 @@ export class CredentialStore implements CredentialManagementPort {
     nowEpochSeconds = Math.floor(Date.now() / 1000)
   ): Promise<CredentialStore> {
     const role = options.role ?? "standalone";
+    const nodePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
+    const hasReplicationIdentity =
+      options.clusterId !== undefined ||
+      options.nodeId !== undefined ||
+      options.authorityNodeId !== undefined;
+
+    let storeIdentity: DurableStoreIdentity;
+    if (role === "standalone") {
+      if (hasReplicationIdentity) {
+        throw new Error("Standalone credential stores cannot have replication identity");
+      }
+      storeIdentity = Object.freeze({ role });
+    } else {
+      const clusterId = options.clusterId;
+      const nodeId = options.nodeId;
+      const authorityNodeId = options.authorityNodeId;
+      if (
+        clusterId === undefined || !nodePattern.test(clusterId) ||
+        nodeId === undefined || !nodePattern.test(nodeId) ||
+        authorityNodeId === undefined || !nodePattern.test(authorityNodeId)
+      ) {
+        throw new Error("Authority and replica stores require a complete cluster/node identity");
+      }
+      if (
+        (role === "authority" && authorityNodeId !== nodeId) ||
+        (role === "replica" && authorityNodeId === nodeId)
+      ) {
+        throw new Error("Credential store role conflicts with its authority/node identity");
+      }
+      storeIdentity = Object.freeze({ role, clusterId, nodeId, authorityNodeId });
+    }
+
     const absolutePath = resolve(statePath);
     const directory = dirname(absolutePath);
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -262,16 +304,54 @@ export class CredentialStore implements CredentialManagementPort {
             "version",
             "generation",
             "credentials",
-            "replicationLeaseExpiresAt"
+            "replicationLeaseExpiresAt",
+            "role",
+            "clusterId",
+            "nodeId",
+            "authorityNodeId"
           ].includes(key)) ||
           (parsed.version !== 1 && parsed.version !== STATE_VERSION) ||
           !boundedInteger(parsed.generation, 0, Number.MAX_SAFE_INTEGER) ||
           !Array.isArray(parsed.credentials) ||
           (parsed.replicationLeaseExpiresAt !== undefined &&
-            !boundedInteger(parsed.replicationLeaseExpiresAt, 0, 4_102_444_800))
+            !boundedInteger(parsed.replicationLeaseExpiresAt, 0, 4_102_444_800)) ||
+          (parsed.role !== undefined &&
+            parsed.role !== "standalone" &&
+            parsed.role !== "authority" &&
+            parsed.role !== "replica")
         ) {
           throw new Error("Credential state file has an invalid schema");
         }
+        const persistedRole = parsed.role ?? "standalone";
+        const isSafeStandaloneUpgrade =
+          persistedRole === "standalone" &&
+          role === "authority" &&
+          parsed.clusterId === undefined &&
+          parsed.nodeId === undefined &&
+          parsed.authorityNodeId === undefined;
+
+        if (persistedRole !== role && !isSafeStandaloneUpgrade) {
+          throw new Error("Credential store role mismatch; refuse to reuse a store owned by another node role");
+        }
+
+        if (role === "authority" || role === "replica") {
+          if (!isSafeStandaloneUpgrade) {
+            if (
+              parsed.clusterId !== storeIdentity.clusterId ||
+              parsed.nodeId !== storeIdentity.nodeId ||
+              parsed.authorityNodeId !== storeIdentity.authorityNodeId
+            ) {
+              throw new Error("Credential store cluster/node identity mismatch");
+            }
+          }
+        } else if (
+          parsed.clusterId !== undefined ||
+          parsed.nodeId !== undefined ||
+          parsed.authorityNodeId !== undefined
+        ) {
+          throw new Error("Standalone process cannot open a cluster-bound credential store");
+        }
+
         if (role === "replica" && parsed.credentials.length === 0) {
           credentials = Object.freeze([]);
         } else {
@@ -283,13 +363,16 @@ export class CredentialStore implements CredentialManagementPort {
         }
         generation = parsed.generation;
         replicationLeaseExpiresAt = parsed.replicationLeaseExpiresAt ?? 0;
+        const needsStoreIdentityMigration =
+          parsed.role === undefined ||
+          isSafeStandaloneUpgrade;
         const needsScopeMigration = parsed.credentials.some(
           entry => isRecord(entry) &&
             Array.isArray(entry.scopes) &&
             !entry.scopes.includes("mcp.invoke")
         );
-        if (needsScopeMigration) {
-          const migratedGeneration = generation + 1;
+        if (needsScopeMigration || isSafeStandaloneUpgrade) {
+          const migratedGeneration = generation + (isSafeStandaloneUpgrade ? 1 : 0) + (needsScopeMigration ? 1 : 0);
           if (!Number.isSafeInteger(migratedGeneration)) {
             throw new Error("Credential registry generation is exhausted during scope migration");
           }
@@ -297,15 +380,17 @@ export class CredentialStore implements CredentialManagementPort {
             absolutePath,
             credentials,
             migratedGeneration,
-            replicationLeaseExpiresAt
+            replicationLeaseExpiresAt,
+            storeIdentity
           );
           generation = migratedGeneration;
-        } else if (parsed.version === 1) {
+        } else if (parsed.version === 1 || needsStoreIdentityMigration) {
           await CredentialStore.persistState(
             absolutePath,
             credentials,
             generation,
-            replicationLeaseExpiresAt
+            replicationLeaseExpiresAt,
+            storeIdentity
           );
         }
       } catch (error) {
@@ -323,7 +408,8 @@ export class CredentialStore implements CredentialManagementPort {
             absolutePath,
             credentials,
             generation,
-            replicationLeaseExpiresAt
+            replicationLeaseExpiresAt,
+            storeIdentity
           );
         } else {
           throw error;
@@ -333,7 +419,7 @@ export class CredentialStore implements CredentialManagementPort {
       return new CredentialStore(
         absolutePath,
         lockHandle,
-        role,
+        storeIdentity,
         credentials,
         generation,
         replicationLeaseExpiresAt
@@ -352,7 +438,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   getCredentialsForAuthentication(nowEpochSeconds = Math.floor(Date.now() / 1000)): readonly ClientCredential[] {
-    if (this.role === "replica" && (
+    if (this.storeIdentity.role === "replica" && (
       this.replicationLeaseExpiresAt <= nowEpochSeconds ||
       this.credentials.length === 0
     )) {
@@ -362,7 +448,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   getRole(): CredentialStoreRole {
-    return this.role;
+    return this.storeIdentity.role;
   }
 
   getGeneration(): number {
@@ -498,7 +584,7 @@ export class CredentialStore implements CredentialManagementPort {
   ): Promise<ReplicatedSnapshotResult> {
     return this.enqueue(async () => {
       this.ensureOpen();
-      if (this.role !== "replica") {
+      if (this.storeIdentity.role !== "replica") {
         throw new Error("Only replica nodes may apply credential snapshots");
       }
       if (!boundedInteger(generation, 0, Number.MAX_SAFE_INTEGER)) {
@@ -543,7 +629,8 @@ export class CredentialStore implements CredentialManagementPort {
           this.statePath,
           this.credentials,
           this.generation,
-          leaseExpiresAt
+          leaseExpiresAt,
+          this.storeIdentity
         );
         this.replicationLeaseExpiresAt = leaseExpiresAt;
         return "unchanged";
@@ -563,7 +650,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   private ensureWritable(): void {
-    if (this.role === "replica") {
+    if (this.storeIdentity.role === "replica") {
       throw new Error("Credential mutations are disabled on replica nodes");
     }
   }
@@ -611,12 +698,14 @@ export class CredentialStore implements CredentialManagementPort {
     statePath: string,
     credentials: readonly ClientCredential[],
     generation: number,
-    replicationLeaseExpiresAt = 0
+    replicationLeaseExpiresAt = 0,
+    storeIdentity: DurableStoreIdentity = { role: "standalone" }
   ): Promise<void> {
     const temporaryPath = statePath + ".tmp-" + randomUUID();
     const contents = JSON.stringify({
       version: STATE_VERSION,
       generation,
+      ...storeIdentity,
       replicationLeaseExpiresAt,
       credentials
     }) + "\n";
