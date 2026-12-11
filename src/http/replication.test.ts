@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import { parseClientCredentials } from "./clients.js";
+import {
+  createCredentialReplicationAck,
+  createCredentialReplicationSnapshot,
+  CredentialReplicationPublisher,
+  verifyCredentialReplicationAck,
+  verifyCredentialReplicationSnapshot,
+  type CredentialReplicationIdentity,
+  type CredentialReplicationPeer,
+  type CredentialReplicationSnapshot
+} from "./replication.js";
+
+const authoritySecret = "omega-edge-pairwise-replication-secret-at-least-32";
+const tokenA = "omega-replication-admin-token-with-at-least-32-chars";
+const tokenB = "omega-replication-reader-token-with-at-least-32-chars";
+const now = Math.floor(Date.now() / 1000);
+
+function credentials() {
+  return parseClientCredentials(JSON.stringify([
+    {
+      clientId: "authority-admin",
+      token: tokenA,
+      scopes: ["system.health", "credentials.manage"],
+      expiresAt: now + 3600,
+      maxConcurrentRequests: 4,
+      maxRequestsPerMinute: 120
+    },
+    {
+      clientId: "reader",
+      token: tokenB,
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: now + 3600,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    }
+  ]), now);
+}
+
+const identity: CredentialReplicationIdentity = {
+  clusterId: "omega-production",
+  nodeId: "edge-01",
+  authorityNodeId: "vps-authority",
+  leaseSeconds: 45
+};
+
+const peer: CredentialReplicationPeer = {
+  nodeId: "edge-01",
+  url: "https://edge.example/internal/credentials/replicate",
+  secret: authoritySecret
+};
+
+function createSnapshot(overrides: Partial<{
+  clusterId: string;
+  authorityNodeId: string;
+  targetNodeId: string;
+  generation: number;
+  leaseSeconds: number;
+}> = {}): CredentialReplicationSnapshot {
+  return createCredentialReplicationSnapshot({
+    clusterId: overrides.clusterId ?? identity.clusterId,
+    authorityNodeId: overrides.authorityNodeId ?? identity.authorityNodeId,
+    targetNodeId: overrides.targetNodeId ?? identity.nodeId,
+    generation: overrides.generation ?? 7,
+    credentials: credentials(),
+    leaseSeconds: overrides.leaseSeconds ?? identity.leaseSeconds
+  }, authoritySecret, now);
+}
+
+describe("credential replication protocol", () => {
+  it("signs a digest-only full snapshot and verifies its target and lease", () => {
+    const snapshot = createSnapshot();
+    const verified = verifyCredentialReplicationSnapshot(snapshot, identity, authoritySecret, now);
+
+    expect(verified.generation).toBe(7);
+    expect(verified.targetNodeId).toBe("edge-01");
+    expect(verified.credentials).toHaveLength(2);
+    expect(JSON.stringify(verified)).not.toContain(tokenA);
+    expect(JSON.stringify(verified)).not.toContain(tokenB);
+    expect(verified.credentials.every(item => item.scopes.includes("mcp.invoke"))).toBe(true);
+  });
+
+  it("rejects a snapshot for a different cluster, authority or target node", () => {
+    expect(() => verifyCredentialReplicationSnapshot(
+      createSnapshot({ clusterId: "omega-staging" }), identity, authoritySecret, now
+    )).toThrow(/cluster or authority mismatch/);
+    expect(() => verifyCredentialReplicationSnapshot(
+      createSnapshot({ authorityNodeId: "unexpected-leader" }), identity, authoritySecret, now
+    )).toThrow(/cluster or authority mismatch/);
+    expect(() => verifyCredentialReplicationSnapshot(
+      createSnapshot({ targetNodeId: "edge-02" }), identity, authoritySecret, now
+    )).toThrow(/target mismatch/);
+  });
+
+  it("rejects tampered payloads and signatures from another replica key", () => {
+    const snapshot = createSnapshot();
+    expect(() => verifyCredentialReplicationSnapshot({
+      ...snapshot,
+      generation: snapshot.generation + 1
+    }, identity, authoritySecret, now)).toThrow(/signature is invalid/);
+    expect(() => verifyCredentialReplicationSnapshot(
+      snapshot, identity, "different-replica-secret-that-is-long-enough", now
+    )).toThrow(/signature is invalid/);
+  });
+
+  it("rejects expired, future-dated and overlong replication leases", () => {
+    const snapshot = createSnapshot();
+    expect(() => verifyCredentialReplicationSnapshot(
+      snapshot, identity, authoritySecret, now + 46
+    )).toThrow(/expired/);
+    expect(() => verifyCredentialReplicationSnapshot(
+      createSnapshot(), identity, authoritySecret, now - 60
+    )).toThrow(/from the future/);
+    expect(() => verifyCredentialReplicationSnapshot(
+      createSnapshot({ leaseSeconds: 120 }), identity, authoritySecret, now
+    )).toThrow(/lease duration/);
+  });
+
+  it("signs acknowledgements and binds them to the expected peer and generation", () => {
+    const ack = createCredentialReplicationAck({
+      clusterId: identity.clusterId,
+      nodeId: peer.nodeId,
+      authorityNodeId: identity.authorityNodeId,
+      generation: 7,
+      status: "applied"
+    }, peer.secret, now);
+
+    expect(verifyCredentialReplicationAck(
+      ack, peer, identity, 7, now
+    ).status).toBe("applied");
+
+    expect(() => verifyCredentialReplicationAck(
+      ack, { ...peer, nodeId: "edge-02" }, identity, 7, now
+    )).toThrow(/acknowledgement failed verification/);
+
+    expect(() => verifyCredentialReplicationAck(
+      ack, peer, identity, 8, now
+    )).toThrow(/acknowledgement failed verification/);
+  });
+
+  it("publishes the authority snapshot and reports unreachable replicas without leaking secrets", async () => {
+    const peers: readonly CredentialReplicationPeer[] = [
+      peer,
+      {
+        nodeId: "edge-02",
+        url: "https://edge-02.example/internal/credentials/replicate",
+        secret: "second-edge-pairwise-secret-that-is-at-least-32"
+      }
+    ];
+    const sent: CredentialReplicationSnapshot[] = [];
+    const publisher = new CredentialReplicationPublisher(
+      {
+        clusterId: identity.clusterId,
+        nodeId: identity.authorityNodeId,
+        authorityNodeId: identity.authorityNodeId,
+        leaseSeconds: identity.leaseSeconds
+      },
+      peers,
+      {
+        getReplicationSnapshot: () => ({ generation: 7, credentials: credentials() })
+      },
+      {
+        send: async (url, snapshot) => {
+          sent.push(snapshot);
+          if (url.includes("edge-02")) throw new Error("simulated network partition");
+          return createCredentialReplicationAck({
+            clusterId: identity.clusterId,
+            nodeId: peer.nodeId,
+            authorityNodeId: identity.authorityNodeId,
+            generation: snapshot.generation,
+            status: "applied"
+          }, peer.secret);
+        }
+      }
+    );
+
+    const result = await publisher.syncNow();
+    expect(result.generation).toBe(7);
+    expect(result.peers).toEqual([
+      { nodeId: "edge-01", status: "synced" },
+      { nodeId: "edge-02", status: "pending" }
+    ]);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toContain(authoritySecret);
+    publisher.stop();
+  });
+});
