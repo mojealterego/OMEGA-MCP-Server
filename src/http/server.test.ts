@@ -227,6 +227,7 @@ describe("protected HTTP server", () => {
   it("does not release concurrency when a client disconnects before server work settles", async () => {
     const fixture = await startFixture(1, 60, 0);
     let resolveWork: (() => void) | undefined;
+    let handlerCallsForAbortTest = 0;
     let handlerStarted: (() => void) | undefined;
     const started = new Promise<void>(resolve => { handlerStarted = resolve; });
     const nonCooperativeServer = createProtectedHttpServer(
@@ -247,9 +248,14 @@ describe("protected HTTP server", () => {
           allowedOrigins: new Set(["https://console.example"])
         }
       },
-      () => {
-        handlerStarted?.();
-        return new Promise<void>(resolve => { resolveWork = resolve; });
+      (_request, response) => {
+        const dispatchNumber = handlerCallsForAbortTest++;
+        if (dispatchNumber === 0) {
+          handlerStarted?.();
+          return new Promise<void>(resolve => { resolveWork = resolve; });
+        }
+        response.writeHead(200, { "content-type": "text/plain" });
+        response.end("released");
       },
       fixture.telemetry
     );
@@ -267,6 +273,7 @@ describe("protected HTTP server", () => {
     }
     const port = (address as AddressInfo).port;
     const request = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/mcp", headers: validHeaders });
+    request.once("error", () => {});
     request.end();
     await started;
     request.destroy();
@@ -274,6 +281,8 @@ describe("protected HTTP server", () => {
     expect(denied.status).toBe(429);
     expect(fixture.getHandlerCalls()).toBe(0);
     resolveWork?.();
+    const afterSettle = await send(port, validHeaders);
+    expect(afterSettle.status).toBe(200);
   });
 
   it("isolates rate and concurrency quotas between distinct client identities", async () => {
