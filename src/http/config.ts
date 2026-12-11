@@ -53,7 +53,7 @@ export function loadHttpConfig(
   const port = integerEnv(env, "OMEGA_HTTP_PORT", 8787, 1, 65535);
   const maxRequestBodyBytes = integerEnv(env, "OMEGA_HTTP_MAX_BODY_BYTES", 1024 * 1024, 1024, 4 * 1024 * 1024);
   const credentialStorePath = env.OMEGA_HTTP_CREDENTIAL_STORE_PATH?.trim() || ".omega-state/http-clients.json";
-  if (credentialStorePath.length > 1024 || credentialStorePath.includes("\\0")) {
+  if (credentialStorePath.length > 1024 || credentialStorePath.includes(String.fromCharCode(0))) {
     throw new Error("Invalid OMEGA_HTTP_CREDENTIAL_STORE_PATH");
   }
   const bootstrapClientCredentialsJson = env.OMEGA_HTTP_CLIENTS_JSON?.trim() ?? "";
