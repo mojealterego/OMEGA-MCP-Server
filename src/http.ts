@@ -68,7 +68,14 @@ async function main(): Promise<void> {
       if (shuttingDown) return;
       shuttingDown = true;
       process.stderr.write("OMEGA MCP HTTP shutting down (" + signal + ")\n");
-      await new Promise<void>(resolve => httpServer.close(() => resolve()));
+
+      await new Promise<void>(resolve => {
+        if (!httpServer.listening) {
+          resolve();
+          return;
+        }
+        httpServer.close(() => resolve());
+      });
       await closeMcpHandler();
       await credentialStore.close();
     }
