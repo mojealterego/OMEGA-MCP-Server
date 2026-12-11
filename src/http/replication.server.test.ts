@@ -190,6 +190,76 @@ describe("credential replication HTTP boundary", () => {
     expect(verifiedAck.status).toBe("applied");
   });
 
+  it("returns 503 for MCP traffic when the replica lease has expired", async () => {
+    directory = await mkdtemp(join(tmpdir(), "omega-replication-expired-http-"));
+    const statePath = join(directory, "state", "clients.json");
+    store = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: identity.clusterId,
+      nodeId: identity.nodeId,
+      authorityNodeId: identity.authorityNodeId
+    });
+    const expiresAt = Math.floor(Date.now() / 1000) + 60;
+    await store.applyReplicatedSnapshot(authorityCredentials(), 0, expiresAt);
+
+    let mcpHandlerCalls = 0;
+    const config: HttpRuntimeConfig = {
+      host: "127.0.0.1",
+      port: 0,
+      maxRequestBodyBytes: 16 * 1024,
+      credentialStorePath: statePath,
+      bootstrapClientCredentialsJson: "",
+      replication: {
+        role: "replica",
+        clusterId: identity.clusterId,
+        nodeId: identity.nodeId,
+        authorityNodeId: identity.authorityNodeId,
+        signingSecret: authoritySecret,
+        leaseSeconds: identity.leaseSeconds,
+        peers: []
+      },
+      security: {
+        clients: [],
+        allowedHostnames: new Set(["127.0.0.1"]),
+        allowedOrigins: new Set()
+      }
+    };
+    server = createProtectedHttpServer(
+      config,
+      (_request, response) => {
+        mcpHandlerCalls += 1;
+        response.writeHead(200);
+        response.end("MCP reached");
+      },
+      new MemoryTelemetry(),
+      undefined,
+      new BoundedRuntimeMetrics(16),
+      () => store?.getCredentialsForAuthentication(expiresAt) ?? []
+    );
+    configureHttpServerLimits(server);
+    await new Promise<void>((resolve, reject) => {
+      server?.once("error", reject);
+      server?.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("Replica HTTP server did not bind a TCP port");
+    }
+
+    const response = await postJson(
+      (address as AddressInfo).port,
+      "/mcp",
+      {
+        host: "127.0.0.1",
+        authorization: "Bearer " + tokenA,
+        "content-type": "application/json"
+      },
+      "{}"
+    );
+    expect(response.status).toBe(503);
+    expect(mcpHandlerCalls).toBe(0);
+  });
+
   it("rejects a tampered snapshot and an untrusted Host before applying", async () => {
     directory = await mkdtemp(join(tmpdir(), "omega-replication-reject-"));
     const statePath = join(directory, "state", "clients.json");
