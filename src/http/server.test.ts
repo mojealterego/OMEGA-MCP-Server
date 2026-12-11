@@ -260,7 +260,7 @@ describe("protected HTTP server", () => {
         maxRequestBodyBytes: 1024,
         credentialStorePath: ".test-state/unused.json",
         bootstrapClientCredentialsJson: "",
-        security:
+        security: {
           clients: parseClientCredentials(JSON.stringify([{
             clientId: "newgpt-edge",
             token,
