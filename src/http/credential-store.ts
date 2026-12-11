@@ -15,6 +15,7 @@ const MAX_CREDENTIALS = 64;
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
 const HEX_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
 const VALID_SCOPES = new Set<string>([
+  "mcp.invoke",
   "system.health",
   "runtime.read",
   "runtime.probe",
@@ -117,10 +118,14 @@ function validateCredential(value: unknown): ClientCredential {
     throw new Error("Persisted credential has an invalid rate limit");
   }
 
+  const effectiveScopes = [
+    "mcp.invoke",
+    ...value.scopes.filter(scope => scope !== "mcp.invoke")
+  ];
   return Object.freeze({
     clientId: value.clientId,
     tokenDigest: value.tokenDigest,
-    scopes: Object.freeze([...value.scopes]) as readonly OmegaHttpScope[],
+    scopes: Object.freeze(effectiveScopes) as readonly OmegaHttpScope[],
     expiresAt: value.expiresAt,
     maxConcurrentRequests: value.maxConcurrentRequests,
     maxRequestsPerMinute: value.maxRequestsPerMinute
@@ -162,9 +167,10 @@ function validateIssueInput(input: IssueCredentialInput): IssueCredentialInput {
     input.scopes.length < 1 ||
     input.scopes.length > VALID_SCOPES.size ||
     input.scopes.some(scope => !VALID_SCOPES.has(scope)) ||
-    new Set(input.scopes).size !== input.scopes.length
+    new Set(input.scopes).size !== input.scopes.length ||
+    !input.scopes.some(scope => scope !== "mcp.invoke")
   ) {
-    throw new Error("Invalid credential scopes");
+    throw new Error("Invalid credential scopes; at least one capability scope is required");
   }
   if (!boundedInteger(input.expiresInSeconds, 300, 366 * 24 * 60 * 60)) {
     throw new Error("Credential lifetime must be between five minutes and 366 days");
@@ -246,6 +252,19 @@ export class CredentialStore implements CredentialManagementPort {
         }
         credentials = validateCredentialSet(parsed.credentials, nowEpochSeconds);
         generation = parsed.generation;
+        const needsScopeMigration = parsed.credentials.some(
+          entry => isRecord(entry) &&
+            Array.isArray(entry.scopes) &&
+            !entry.scopes.includes("mcp.invoke")
+        );
+        if (needsScopeMigration) {
+          const migratedGeneration = generation + 1;
+          if (!Number.isSafeInteger(migratedGeneration)) {
+            throw new Error("Credential registry generation is exhausted during scope migration");
+          }
+          await CredentialStore.persistState(absolutePath, credentials, migratedGeneration);
+          generation = migratedGeneration;
+        }
       } catch (error) {
         if (isRecord(error) && error.code === "ENOENT") {
           credentials = typeof bootstrap === "string"
@@ -307,7 +326,10 @@ export class CredentialStore implements CredentialManagementPort {
       const credential: ClientCredential = Object.freeze({
         clientId: safeInput.clientId,
         tokenDigest: sha256(token),
-        scopes: Object.freeze([...safeInput.scopes]),
+        scopes: Object.freeze([
+          "mcp.invoke",
+          ...safeInput.scopes.filter(scope => scope !== "mcp.invoke")
+        ]),
         expiresAt: now + safeInput.expiresInSeconds,
         maxConcurrentRequests: safeInput.maxConcurrentRequests,
         maxRequestsPerMinute: safeInput.maxRequestsPerMinute
