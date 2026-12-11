@@ -25,7 +25,7 @@ const VALID_SCOPES = new Set<string>([
 export interface CredentialSummary {
   readonly clientId: string;
   readonly scopes: readonly OmegaHttpScope[];
-  readonly expiresAt: number;
+  readonly expiresInSeconds: number;
   readonly maxConcurrentRequests: number;
   readonly maxRequestsPerMinute: number;
 }
@@ -170,8 +170,8 @@ function validateIssueInput(
   ) {
     throw new Error("Invalid credential scopes");
   }
-  if (!boundedInteger(input.expiresAt, nowEpochSeconds + 300, nowEpochSeconds + 366 * 24 * 60 * 60)) {
-    throw new Error("Credential expiry must be between five minutes and 366 days from now");
+  if (!boundedInteger(input.expiresInSeconds, 300, 366 * 24 * 60 * 60)) {
+    throw new Error("Credential lifetime must be between five minutes and 366 days");
   }
   if (!boundedInteger(input.maxConcurrentRequests, 1, 64)) {
     throw new Error("Concurrency limit must be from 1 to 64");
@@ -305,7 +305,7 @@ export class CredentialStore implements CredentialManagementPort {
         clientId: input.clientId,
         tokenDigest: sha256(token),
         scopes: Object.freeze([...input.scopes]),
-        expiresAt: input.expiresAt,
+        expiresAt: now + input.expiresInSeconds,
         maxConcurrentRequests: input.maxConcurrentRequests,
         maxRequestsPerMinute: input.maxRequestsPerMinute
       });
