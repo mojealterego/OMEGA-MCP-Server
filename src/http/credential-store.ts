@@ -156,23 +156,23 @@ function validateCredentialSet(
 }
 
 function validateIssueInput(input: IssueCredentialInput): IssueCredentialInput {
-  if (!CLIENT_ID_PATTERN.test(safeInput.clientId)) throw new Error("Invalid client ID");
+  if (!CLIENT_ID_PATTERN.test(input.clientId)) throw new Error("Invalid client ID");
   if (
-    !Array.isArray(safeInput.scopes) ||
-    safeInput.scopes.length < 1 ||
-    safeInput.scopes.length > VALID_SCOPES.size ||
-    safeInput.scopes.some(scope => !VALID_SCOPES.has(scope)) ||
-    new Set(safeInput.scopes).size !== safeInput.scopes.length
+    !Array.isArray(input.scopes) ||
+    input.scopes.length < 1 ||
+    input.scopes.length > VALID_SCOPES.size ||
+    input.scopes.some(scope => !VALID_SCOPES.has(scope)) ||
+    new Set(input.scopes).size !== input.scopes.length
   ) {
     throw new Error("Invalid credential scopes");
   }
-  if (!boundedInteger(safeInput.expiresInSeconds, 300, 366 * 24 * 60 * 60)) {
+  if (!boundedInteger(input.expiresInSeconds, 300, 366 * 24 * 60 * 60)) {
     throw new Error("Credential lifetime must be between five minutes and 366 days");
   }
-  if (!boundedInteger(safeInput.maxConcurrentRequests, 1, 64)) {
+  if (!boundedInteger(input.maxConcurrentRequests, 1, 64)) {
     throw new Error("Concurrency limit must be from 1 to 64");
   }
-  if (!boundedInteger(safeInput.maxRequestsPerMinute, 1, 6000)) {
+  if (!boundedInteger(input.maxRequestsPerMinute, 1, 6000)) {
     throw new Error("Rate limit must be from 1 to 6000");
   }
   return input;
