@@ -52,6 +52,7 @@ function createFixture(
     maxRequestBodyBytes: 8,
     credentialStorePath: ".test-state/unused.json",
     bootstrapClientCredentialsJson: "",
+    replication: { role: "standalone", leaseSeconds: 45, peers: [] },
     security: {
       clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
@@ -260,6 +261,8 @@ describe("protected HTTP server", () => {
         maxRequestBodyBytes: 1024,
         credentialStorePath: ".test-state/unused.json",
         bootstrapClientCredentialsJson: "",
+        replication: { role: "standalone", leaseSeconds: 45, peers: [] },
+    replication: { role: "standalone", leaseSeconds: 45, peers: [] },
         security: {
           clients: parseClientCredentials(JSON.stringify([{
             clientId: "newgpt-edge",
