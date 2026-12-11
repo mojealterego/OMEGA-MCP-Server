@@ -79,7 +79,7 @@ export function authorizeHttpRequest(
 
   const authorization = singleHeader(headers.authorization);
   const match = authorization?.match(/^Bearer ([A-Za-z0-9._~+/-]+=*)$/);
-  if (match === undefined || match === null || !tokenMatches(match[1] ?? "", policy.bearerToken)) {
+  const candidate = match?.[1] ?? "";\n  if (match === null || candidate.length < 32 || candidate.length > 4096 ||\n      !tokenMatches(candidate, policy.bearerToken)) {
     return { allowed: false, status: 401, reason: "authorization" };
   }
 
