@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isJsonContentType } from "@modelcontextprotocol/server";
 import type { HttpRuntimeConfig } from "./config.js";
-import { authorizeHttpRequest, type AuthenticatedClient } from "./security.js";
+import { authorizeHttpRequest, isAllowedHostnameHeader, type AuthenticatedClient } from "./security.js";
 import { ClientRequestLimiter } from "./limiter.js";
 import type { TelemetrySink } from "../core/telemetry.js";
 import type { ClientCredential } from "./clients.js";
@@ -9,6 +9,11 @@ import { runtimeMetrics, type BoundedRuntimeMetrics, type RequestMetricOutcome }
 
 export type NodeMcpRequestHandler = (
   request: IncomingMessage & { auth?: AuthenticatedClient },
+  response: ServerResponse
+) => void | Promise<void>;
+
+export type NodeCredentialReplicationHandler = (
+  request: IncomingMessage,
   response: ServerResponse
 ) => void | Promise<void>;
 
@@ -37,7 +42,8 @@ export function createProtectedHttpServer(
   telemetry: TelemetrySink,
   limiter = new ClientRequestLimiter(config.security.clients),
   metrics: BoundedRuntimeMetrics = runtimeMetrics,
-  credentialSource: () => readonly ClientCredential[] = () => config.security.clients
+  credentialSource: () => readonly ClientCredential[] = () => config.security.clients,
+  replicationHandler?: NodeCredentialReplicationHandler
 ): Server {
   return createServer((request, response) => {
     const finishMetric = metrics.begin();
@@ -82,6 +88,53 @@ export function createProtectedHttpServer(
     } catch {
       reject(response, 400, "Invalid request target");
       telemetry.emit({ event: "http_request_rejected", outcome: "rejected" });
+      return;
+    }
+
+    if (pathname === "/internal/credentials/replicate") {
+      if (replicationHandler === undefined) {
+        reject(response, 404, "Not found");
+        return;
+      }
+      if (request.method?.toUpperCase() !== "POST") {
+        reject(response, 405, "Method not allowed");
+        return;
+      }
+      if (!isAllowedHostnameHeader(request.headers.host, config.security.allowedHostnames)) {
+        reject(response, 403, "Forbidden");
+        return;
+      }
+      if (request.headers.origin !== undefined) {
+        reject(response, 403, "Forbidden");
+        return;
+      }
+      if (request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+        reject(response, 415, "Content-Type must be application/json");
+        return;
+      }
+      const replicationLength = request.headers["content-length"];
+      if (replicationLength !== undefined) {
+        if (!/^[0-9]+$/.test(replicationLength)) {
+          reject(response, 400, "Invalid Content-Length");
+          return;
+        }
+        if (Number(replicationLength) > 256 * 1024) {
+          reject(response, 413, "Replication body too large");
+          return;
+        }
+      }
+
+      dispatched = true;
+      void Promise.resolve(replicationHandler(request, response))
+        .catch(() => {
+          telemetry.emit({ event: "credential_replication_http_error", outcome: "error" });
+          if (!response.headersSent) reject(response, 500, "Replication failed");
+          else response.destroy();
+        })
+        .finally(() => {
+          handlerSettled = true;
+          tryCompleteMetric();
+        });
       return;
     }
 
