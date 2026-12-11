@@ -9,6 +9,7 @@ import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
 import { runtimeMetrics } from "./core/metrics.js";
 import { OMEGA_HTTP_SCOPES } from "./http/clients.js";
 import type { CredentialManagementPort } from "./http/credential-store.js";
+import type { CredentialReplicationSyncPort } from "./http/replication.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -25,10 +26,23 @@ export type TransportMode = "stdio" | "streamable-http";
 export function createOmegaMcpServer(
   transportMode: TransportMode,
   authInfo?: McpCallerIdentity,
-  credentialManager?: CredentialManagementPort
+  credentialManager?: CredentialManagementPort,
+  credentialReplication?: CredentialReplicationSyncPort
 ): McpServer {
   const server = new McpServer({ name: "omega-mcp-server", version: "0.1.0" });
   const credentialManagerPort = credentialManager;
+
+  const triggerCredentialReplication = (): void => {
+    if (credentialReplication === undefined) return;
+    void credentialReplication.syncNow().then(result => {
+      telemetry.emit({
+        event: "credential_replication_publish",
+        outcome: result.peers.every(peer => peer.status === "synced") ? "success" : "error"
+      });
+    }).catch(() => {
+      telemetry.emit({ event: "credential_replication_publish", outcome: "error" });
+    });
+  };
 
   server.registerTool("omega_health", {
     description: "Return OMEGA MCP Server liveness and implementation status.",
@@ -114,6 +128,7 @@ export function createOmegaMcpServer(
           maxConcurrentRequests,
           maxRequestsPerMinute
         });
+        triggerCredentialReplication();
         telemetry.emit({ event: "credential_issue", outcome: "success" });
         return {
           content: [{ type: "text", text: JSON.stringify({
@@ -140,6 +155,7 @@ export function createOmegaMcpServer(
     }, async ({ clientId }) => {
       try {
         const issued = await credentialManagerPort.rotate(clientId);
+        triggerCredentialReplication();
         telemetry.emit({ event: "credential_rotate", outcome: "success" });
         return {
           content: [{ type: "text", text: JSON.stringify({
@@ -166,6 +182,7 @@ export function createOmegaMcpServer(
     }, async ({ clientId }) => {
       try {
         const revoked = await credentialManagerPort.revoke(clientId);
+        triggerCredentialReplication();
         telemetry.emit({ event: "credential_revoke", outcome: "success" });
         return {
           content: [{ type: "text", text: JSON.stringify({
@@ -177,6 +194,41 @@ export function createOmegaMcpServer(
       } catch {
         telemetry.emit({ event: "credential_revoke", outcome: "error" });
         return { isError: true, content: [{ type: "text", text: "Credential revocation failed. The client may be absent or the last active administrator." }] };
+      }
+    });
+  }
+
+  if (transportMode === "streamable-http" && credentialReplication !== undefined) {
+    server.registerTool("omega_credentials_sync", {
+      description: "Publish the latest signed full credential snapshot to every configured replica. Failed peers remain pending and are retried by the authority worker.",
+      inputSchema: {},
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "credentials.manage"])
+        ? undefined
+        : { scopes: ["mcp.invoke", "credentials.manage"] as const }
+    }, async () => {
+      try {
+        const result = await credentialReplication.syncNow();
+        const pending = result.peers.filter(peer => peer.status === "pending").length;
+        telemetry.emit({
+          event: "credential_replication_manual",
+          outcome: pending === 0 ? "success" : "error"
+        });
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              generation: result.generation,
+              status: pending === 0 ? "synchronized" : "partially_synchronized",
+              replicas: result.peers
+            })
+          }]
+        };
+      } catch {
+        telemetry.emit({ event: "credential_replication_manual", outcome: "error" });
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Credential replication could not be started." }]
+        };
       }
     });
   }
