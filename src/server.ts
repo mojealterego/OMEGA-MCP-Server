@@ -7,6 +7,8 @@ import { AdapterRegistry } from "./adapters/registry.js";
 import { StderrTelemetry } from "./core/telemetry.js";
 import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
 import { runtimeMetrics } from "./core/metrics.js";
+import { OMEGA_HTTP_SCOPES } from "./http/clients.js";
+import type { CredentialManagementPort } from "./http/credential-store.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -22,7 +24,8 @@ export type TransportMode = "stdio" | "streamable-http";
 
 export function createOmegaMcpServer(
   transportMode: TransportMode,
-  authInfo?: McpCallerIdentity
+  authInfo?: McpCallerIdentity,
+  credentialManager?: CredentialManagementPort
 ): McpServer {
   const server = new McpServer({ name: "omega-mcp-server", version: "0.1.0" });
 
@@ -59,6 +62,118 @@ export function createOmegaMcpServer(
       http: runtimeMetrics.snapshot()
     }) }]
   }));
+
+  if (transportMode === "streamable-http" && credentialManager !== undefined) {
+    server.registerTool("omega_credentials_list", {
+      description: "List credential identities, scopes, quotas and expiry. Never returns token material or token digests.",
+      inputSchema: {},
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+        ? undefined
+        : { scopes: ["credentials.manage"] }
+    }, async () => {
+      try {
+        return {
+          content: [{ type: "text", text: JSON.stringify({
+            generation: credentialManager.list().length,
+            credentials: credentialManager.list().map(item => ({
+              ...item,
+              status: item.expiresAt > Math.floor(Date.now() / 1000) ? "active" : "expired"
+            }))
+          }) }]
+        };
+      } catch {
+        telemetry.emit({ event: "credential_list", outcome: "error" });
+        return { isError: true, content: [{ type: "text", text: "Credential listing failed." }] };
+      }
+    });
+
+    server.registerTool("omega_credentials_issue", {
+      description: "Issue a client bearer token with bounded scopes, expiry and quotas. The plaintext token is returned once and never stored.",
+      inputSchema: {
+        clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/),
+        scopes: z.array(z.enum(OMEGA_HTTP_SCOPES)).min(1).max(OMEGA_HTTP_SCOPES.length),
+        expiresInSeconds: z.number().int().min(300).max(366 * 24 * 60 * 60).default(30 * 24 * 60 * 60),
+        maxConcurrentRequests: z.number().int().min(1).max(64).default(4),
+        maxRequestsPerMinute: z.number().int().min(1).max(6000).default(120)
+      },
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+        ? undefined
+        : { scopes: ["credentials.manage"] }
+    }, async ({ clientId, scopes, expiresInSeconds, maxConcurrentRequests, maxRequestsPerMinute }) => {
+      try {
+        const issued = await credentialManager.issue({
+          clientId,
+          scopes,
+          expiresAt: Math.floor(Date.now() / 1000) + expiresInSeconds,
+          maxConcurrentRequests,
+          maxRequestsPerMinute
+        });
+        telemetry.emit({ event: "credential_issue", outcome: "success" });
+        return {
+          content: [{ type: "text", text: JSON.stringify({
+            clientId: issued.clientId,
+            token: issued.token,
+            expiresAt: issued.expiresAt,
+            warning: "This plaintext token is shown once. Store it securely now."
+          }) }]
+        };
+      } catch {
+        telemetry.emit({ event: "credential_issue", outcome: "error" });
+        return { isError: true, content: [{ type: "text", text: "Credential issuance failed. Verify the client ID, limits and registry capacity." }] };
+      }
+    });
+
+    server.registerTool("omega_credentials_rotate", {
+      description: "Rotate an existing client's bearer token. The previous token is invalidated as soon as the durable replacement is committed. The new plaintext token is returned once.",
+      inputSchema: {
+        clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/)
+      },
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+        ? undefined
+        : { scopes: ["credentials.manage"] }
+    }, async ({ clientId }) => {
+      try {
+        const issued = await credentialManager.rotate(clientId);
+        telemetry.emit({ event: "credential_rotate", outcome: "success" });
+        return {
+          content: [{ type: "text", text: JSON.stringify({
+            clientId: issued.clientId,
+            token: issued.token,
+            expiresAt: issued.expiresAt,
+            warning: "The previous token is now invalid. This plaintext token is shown once."
+          }) }]
+        };
+      } catch {
+        telemetry.emit({ event: "credential_rotate", outcome: "error" });
+        return { isError: true, content: [{ type: "text", text: "Credential rotation failed. The client may be absent or expired." }] };
+      }
+    });
+
+    server.registerTool("omega_credentials_revoke", {
+      description: "Revoke a client credential immediately and persist the updated registry. The last active credentials.manage client cannot be revoked.",
+      inputSchema: {
+        clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/)
+      },
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["credentials.manage"])
+        ? undefined
+        : { scopes: ["credentials.manage"] }
+    }, async ({ clientId }) => {
+      try {
+        const revoked = await credentialManager.revoke(clientId);
+        telemetry.emit({ event: "credential_revoke", outcome: "success" });
+        return {
+          content: [{ type: "text", text: JSON.stringify({
+            clientId: revoked.clientId,
+            generation: revoked.generation,
+            status: "revoked"
+          }) }]
+        };
+      } catch {
+        telemetry.emit({ event: "credential_revoke", outcome: "error" });
+        return { isError: true, content: [{ type: "text", text: "Credential revocation failed. The client may be absent or the last active administrator." }] };
+      }
+    });
+  }
 
   server.registerTool("omega_scheduler_probe", {
     description: "Run a bounded no-side-effect scheduler probe for latency and cancellation diagnostics.",
