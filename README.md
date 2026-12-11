@@ -4,7 +4,7 @@ Capability server for the OMEGA ecosystem. It is designed as a bounded adapter p
 
 ## Current implementation
 
-- Official MCP TypeScript server SDK v2 over stdio and Streamable HTTP (separate entrypoints).
+- Official MCP TypeScript server SDK v2 over stdio and Streamable HTTP (separate entrypoints); package minimums are pinned to server/client 2.5.0 and Node adapter 2.1.2 so request-time scope challenges are available.
 - Explicit tool registry; no arbitrary shell, filesystem, network, or device-control tool.
 - Bounded scheduler with deadlines, cancellation, queue limits, and per-key serialization.
 - Revision/scope-aware in-memory cache for read-only results.
