@@ -161,6 +161,7 @@ describe("protected HTTP server", () => {
     const authResponse = await send(fixture.port, { host: "127.0.0.1" });
     expect(originResponse.status).toBe(403);
     expect(authResponse.status).toBe(401);
+    expect(authResponse.headers["www-authenticate"]).toBe('Bearer realm="omega-mcp"');
     expect(fixture.getHandlerCalls()).toBe(0);
   });
 
