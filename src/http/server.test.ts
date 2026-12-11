@@ -2,6 +2,7 @@ import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryTelemetry } from "../core/telemetry.js";
+import { BoundedRuntimeMetrics } from "../core/metrics.js";
 import type { HttpRuntimeConfig } from "./config.js";
 import { parseClientCredentials } from "./clients.js";
 import { configureHttpServerLimits, createProtectedHttpServer } from "./server.js";
@@ -24,6 +25,7 @@ function createFixture(
     resolveHandlerStarted = resolve;
   });
   const telemetry = new MemoryTelemetry();
+  const metrics = new BoundedRuntimeMetrics(32);
   const credentialRows = [{
     clientId: "newgpt-edge",
     token,
@@ -64,11 +66,12 @@ function createFixture(
         resolve();
       }, handlerDelayMs);
     });
-  }, telemetry);
+  }, telemetry, undefined, metrics);
   configureHttpServerLimits(server);
   return {
     server,
     telemetry,
+    metrics,
     getHandlerCalls: () => handlerCalls,
     getReceivedAuth: () => receivedAuth,
     waitForHandler: () => handlerStarted
@@ -154,6 +157,12 @@ describe("protected HTTP server", () => {
       scopes: ["system.health", "runtime.read"],
       expiresAt: expiry
     });
+    expect(fixture.metrics.snapshot()).toMatchObject({
+      totalRequests: 1,
+      inFlight: 0,
+      outcomes: { success: 1, rejected: 0, error: 0, aborted: 0 }
+    });
+    expect(fixture.metrics.snapshot().latencyMs.p95).not.toBeNull();
   });
 
   it("rejects an invalid Host before MCP dispatch", async () => {
@@ -164,6 +173,10 @@ describe("protected HTTP server", () => {
     });
     expect(response.status).toBe(403);
     expect(fixture.getHandlerCalls()).toBe(0);
+    expect(fixture.metrics.snapshot()).toMatchObject({
+      totalRequests: 1,
+      outcomes: { success: 0, rejected: 1, error: 0, aborted: 0 }
+    });
   });
 
   it("rejects an untrusted Origin and missing authorization", async () => {
@@ -201,6 +214,11 @@ describe("protected HTTP server", () => {
     expect(secondResponse.headers["retry-after"]).toBe("1");
     expect(firstResponse.status).toBe(200);
     expect(fixture.getHandlerCalls()).toBe(1);
+    expect(fixture.metrics.snapshot()).toMatchObject({
+      totalRequests: 2,
+      inFlight: 0,
+      outcomes: { success: 1, rejected: 1, error: 0, aborted: 0 }
+    });
   });
 
   it("rejects non-JSON POST media types but accepts JSON parameters", async () => {
@@ -226,6 +244,7 @@ describe("protected HTTP server", () => {
 
   it("does not release concurrency when a client disconnects before server work settles", async () => {
     const telemetry = new MemoryTelemetry();
+    const metrics = new BoundedRuntimeMetrics(32);
     let resolveWork: (() => void) | undefined;
     let handlerCallsForAbortTest = 0;
     let handlerStarted: (() => void) | undefined;
@@ -257,11 +276,14 @@ describe("protected HTTP server", () => {
         response.writeHead(200, { "content-type": "text/plain" });
         response.end("released");
       },
-      telemetry
+      telemetry,
+      undefined,
+      metrics
     );
     fixtures.push({
       server: nonCooperativeServer,
       telemetry,
+      metrics,
       getHandlerCalls: () => handlerCallsForAbortTest,
       getReceivedAuth: () => undefined,
       waitForHandler: () => started
@@ -283,10 +305,12 @@ describe("protected HTTP server", () => {
     const denied = await send(port, validHeaders);
     expect(denied.status).toBe(429);
     expect(handlerCallsForAbortTest).toBe(1);
+    expect(metrics.snapshot().inFlight).toBe(1);
     resolveWork?.();
     const afterSettle = await send(port, validHeaders);
     expect(afterSettle.status).toBe(200);
     expect(handlerCallsForAbortTest).toBe(2);
+    expect(metrics.snapshot().inFlight).toBe(0);
   });
 
   it("isolates rate and concurrency quotas between distinct client identities", async () => {
