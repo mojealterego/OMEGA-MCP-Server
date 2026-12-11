@@ -30,7 +30,7 @@ function createFixture(
   const credentialRows = [{
     clientId: "newgpt-edge",
     token,
-    scopes: ["mcp.invoke", "system.health", "runtime.read"],
+    scopes: ["system.health", "runtime.read"],
     expiresAt: expiry,
     maxConcurrentRequests,
     maxRequestsPerMinute
