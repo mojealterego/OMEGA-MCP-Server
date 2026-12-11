@@ -92,7 +92,7 @@ export interface CredentialReplicationTransport {
 
 export class CredentialReplicationProtocolError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 409 | 410 | 413 | 500,
+    readonly status: 400 | 401 | 403 | 409 | 410 | 413 | 500 | 502,
     message: string
   ) {
     super(message);
@@ -413,21 +413,24 @@ export function verifyCredentialReplicationAck(
     throw new CredentialReplicationProtocolError(502, "Invalid replication acknowledgement schema");
   }
 
+  const ackGeneration = input.generation;
+  const ackIssuedAt = input.issuedAt;
+  const ackStatus = input.status;
   if (
-    !boundedInteger(input.generation, 0, Number.MAX_SAFE_INTEGER) ||
-    !boundedInteger(input.issuedAt, nowEpochSeconds - 60, nowEpochSeconds + 30) ||
-    (input.status !== "applied" && input.status !== "unchanged")
+    !boundedInteger(ackGeneration, 0, Number.MAX_SAFE_INTEGER) ||
+    !boundedInteger(ackIssuedAt, nowEpochSeconds - 60, nowEpochSeconds + 30) ||
+    (ackStatus !== "applied" && ackStatus !== "unchanged")
   ) {
     throw new CredentialReplicationProtocolError(502, "Replication acknowledgement fields are invalid");
   }
-  const payload = {
-    version: ENVELOPE_VERSION as 1,
+  const payload: Omit<CredentialReplicationAck, "signature"> = {
+    version: ENVELOPE_VERSION,
     clusterId: requireIdentifier(input.clusterId, "ack cluster ID"),
     nodeId: requireIdentifier(input.nodeId, "ack node ID"),
     authorityNodeId: requireIdentifier(input.authorityNodeId, "ack authority node ID"),
-    generation: input.generation,
-    status: input.status,
-    issuedAt: input.issuedAt
+    generation: ackGeneration,
+    status: ackStatus,
+    issuedAt: ackIssuedAt
   };
   if (
     payload.clusterId !== identity.clusterId ||
