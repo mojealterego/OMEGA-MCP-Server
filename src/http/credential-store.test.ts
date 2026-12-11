@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -68,7 +68,7 @@ describe("durable credential store", () => {
     expect(persisted).not.toContain(clientToken);
     expect(persisted).toContain("tokenDigest");
 
-    const reopened = await CredentialStore.open(initialCredentials(), statePath);
+    const reopened = await CredentialStore.open([], statePath);
     expect(authorize(reopened, adminToken)).toBe(true);
     await reopened.close();
   });
