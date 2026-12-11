@@ -214,7 +214,12 @@ describe("durable credential store", () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-"));
     directories.push(directory);
     const statePath = join(directory, "state", "clients.json");
-    const replica = await CredentialStore.open("", statePath, { role: "replica" });
+    const replica = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: "omega-test",
+      nodeId: "edge-test-01",
+      authorityNodeId: "vps-test-authority"
+    });
     openStores.push(replica);
 
     expect(replica.getRole()).toBe("replica");
@@ -243,7 +248,12 @@ describe("durable credential store", () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-conflict-"));
     directories.push(directory);
     const statePath = join(directory, "state", "clients.json");
-    const replica = await CredentialStore.open("", statePath, { role: "replica" });
+    const replica = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: "omega-test",
+      nodeId: "edge-test-01",
+      authorityNodeId: "vps-test-authority"
+    });
     openStores.push(replica);
 
     const now = Math.floor(Date.now() / 1000);
@@ -282,7 +292,12 @@ describe("durable credential store", () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-lease-"));
     directories.push(directory);
     const statePath = join(directory, "state", "clients.json");
-    const replica = await CredentialStore.open("", statePath, { role: "replica" });
+    const replica = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: "omega-test",
+      nodeId: "edge-test-01",
+      authorityNodeId: "vps-test-authority"
+    });
     openStores.push(replica);
 
     const now = Math.floor(Date.now() / 1000);
@@ -291,10 +306,46 @@ describe("durable credential store", () => {
     expect(() => replica.getCredentialsForAuthentication(now + 15)).toThrow(/lease is absent or expired/);
     await replica.close();
 
-    const reopened = await CredentialStore.open("", statePath, { role: "replica" });
+    const reopened = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: "omega-test",
+      nodeId: "edge-test-01",
+      authorityNodeId: "vps-test-authority"
+    });
     openStores.push(reopened);
     expect(() => reopened.getCredentialsForAuthentication(now + 15)).toThrow(/lease is absent or expired/);
     await reopened.close();
+  });
+
+  it("binds the durable store to its role and cluster identity", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-store-identity-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+
+    const authorityOptions = {
+      role: "authority" as const,
+      clusterId: "omega-prod",
+      nodeId: "vps-authority",
+      authorityNodeId: "vps-authority"
+    };
+    const authority = await CredentialStore.open(initialCredentials(), statePath, authorityOptions);
+    openStores.push(authority);
+    expect(authority.getRole()).toBe("authority");
+    await authority.close();
+
+    await expect(CredentialStore.open(initialCredentials(), statePath, {
+      role: "replica",
+      clusterId: "omega-prod",
+      nodeId: "edge-01",
+      authorityNodeId: "vps-authority"
+    })).rejects.toThrow(/role mismatch/);
+
+    await expect(CredentialStore.open(initialCredentials(), statePath, {
+      role: "authority",
+      clusterId: "omega-staging",
+      nodeId: "vps-authority",
+      authorityNodeId: "vps-authority"
+    })).rejects.toThrow(/identity mismatch/);
   });
 
   it("migrates legacy v1 credentials to the baseline mcp.invoke scope atomically", async () => {
