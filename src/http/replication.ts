@@ -545,6 +545,42 @@ export function createCredentialReplicationHttpHandler(
   };
 }
 
+async function readBoundedResponseBody(
+  response: Response,
+  maxBytes: number
+): Promise<string> {
+  const declaredLength = response.headers.get("content-length");
+  if (declaredLength !== null) {
+    if (!/^[0-9]+$/.test(declaredLength)) {
+      throw new Error("Replication acknowledgement has an invalid Content-Length");
+    }
+    if (Number(declaredLength) > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("Replication acknowledgement exceeds size limit");
+    }
+  }
+
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      totalBytes += result.value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("Replication acknowledgement exceeds size limit");
+      }
+      chunks.push(result.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), totalBytes).toString("utf8");
+}
+
 export class HttpCredentialReplicationTransport implements CredentialReplicationTransport {
   constructor(private readonly timeoutMs = 5000) {}
 
@@ -561,13 +597,12 @@ export class HttpCredentialReplicationTransport implements CredentialReplication
       cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)])
     });
-    const text = await response.text();
-    if (Buffer.byteLength(text, "utf8") > MAX_ACK_BODY_BYTES) {
-      throw new Error("Replication acknowledgement exceeds size limit");
-    }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error("Replication peer returned HTTP " + response.status);
     }
+
+    const text = await readBoundedResponseBody(response, MAX_ACK_BODY_BYTES);
     try {
       return JSON.parse(text) as unknown;
     } catch {
