@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMcpHandler } from "@modelcontextprotocol/server";
@@ -95,7 +95,7 @@ function callSchedulerProbe(port: number, token: string): Promise<{ status: numb
         arguments: { delayMs: 0 }
       }
     });
-    const request = createRequest(port, token, body, resolve, reject);
+    const request = httpRequest({
     request.end(body);
   });
 }
@@ -107,8 +107,7 @@ function createRequest(
   resolve: (value: { status: number; body: string }) => void,
   reject: (error: Error) => void
 ) {
-  const { request } = requireHttp();
-  return request({
+  return httpRequest({
     host: "127.0.0.1",
     port,
     path: "/mcp",
@@ -131,11 +130,6 @@ function createRequest(
   }).on("error", reject);
 }
 
-function requireHttp(): typeof import("node:http") {
-  return httpModule;
-}
-
-import * as httpModule from "node:http";
 
 const running: TestServer[] = [];
 
