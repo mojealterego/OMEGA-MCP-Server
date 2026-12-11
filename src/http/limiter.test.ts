@@ -9,7 +9,6 @@ function client(
 ): ClientCredential {
   return {
     clientId,
-    token: "not-used-by-limiter-test-token-with-sufficient-length",
     tokenDigest: "a".repeat(64),
     scopes: ["runtime.read"],
     expiresAt: 4_102_444_000,
