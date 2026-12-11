@@ -14,7 +14,8 @@ function reject(
   response: ServerResponse,
   status: number,
   message: string,
-  retryAfterSeconds?: number
+  retryAfterSeconds?: number,
+  challenge = false
 ): void {
   const body = message + "\n";
   const headers: Record<string, string> = {
@@ -23,6 +24,7 @@ function reject(
     "content-length": String(Buffer.byteLength(body))
   };
   if (retryAfterSeconds !== undefined) headers["retry-after"] = String(retryAfterSeconds);
+  if (challenge) headers["www-authenticate"] = 'Bearer realm="omega-mcp"';
   response.writeHead(status, headers);
   response.end(body);
 }
@@ -57,7 +59,13 @@ export function createProtectedHttpServer(
 
     const decision = authorizeHttpRequest(request.headers, config.security);
     if (!decision.allowed) {
-      reject(response, decision.status, decision.status === 401 ? "Unauthorized" : "Forbidden");
+      reject(
+        response,
+        decision.status,
+        decision.status === 401 ? "Unauthorized" : "Forbidden",
+        undefined,
+        decision.status === 401
+      );
       telemetry.emit({ event: "http_auth_" + decision.reason, outcome: "rejected" });
       return;
     }
