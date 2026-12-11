@@ -23,60 +23,79 @@ async function main(): Promise<void> {
     config.bootstrapClientCredentialsJson,
     config.credentialStorePath
   );
-
-  const mcpHandler = createMcpHandler(
-    context => createOmegaMcpServer("streamable-http", context.authInfo, credentialStore),
-    {
-      maxRequestBodySize: config.maxRequestBodyBytes,
-      onerror: () => telemetry.emit({ event: "http_mcp_handler_error", outcome: "error" })
-    }
-  );
-  const nodeHandler = toNodeHandler(mcpHandler, {
-    maxRequestBodySize: config.maxRequestBodyBytes,
-    onerror: () => telemetry.emit({ event: "http_node_adapter_error", outcome: "error" })
-  });
-
-  const httpServer = createProtectedHttpServer(
-    config,
-    nodeHandler,
-    telemetry,
-    undefined,
-    undefined,
-    () => credentialStore.getCredentials()
-  );
-  configureHttpServerLimits(httpServer);
+  let closeMcpHandler: () => Promise<void> = async () => undefined;
 
   try {
+    const mcpHandler = createMcpHandler(
+      context => createOmegaMcpServer("streamable-http", context.authInfo, credentialStore),
+      {
+        maxRequestBodySize: config.maxRequestBodyBytes,
+        onerror: () => telemetry.emit({ event: "http_mcp_handler_error", outcome: "error" })
+      }
+    );
+    closeMcpHandler = () => mcpHandler.close();
+
+    const nodeHandler = toNodeHandler(mcpHandler, {
+      maxRequestBodySize: config.maxRequestBodyBytes,
+      onerror: () => telemetry.emit({ event: "http_node_adapter_error", outcome: "error" })
+    });
+
+    const httpServer = createProtectedHttpServer(
+      config,
+      nodeHandler,
+      telemetry,
+      undefined,
+      undefined,
+      () => credentialStore.getCredentials()
+    );
+    configureHttpServerLimits(httpServer);
+
     await new Promise<void>((resolve, reject) => {
       httpServer.once("error", reject);
       httpServer.listen(config.port, config.host, resolve);
     });
+
+    process.stderr.write(
+      "OMEGA MCP Streamable HTTP listening on " + config.host + ":" + config.port + "/mcp\n"
+    );
+    process.stderr.write(
+      "Credential registry generation " + credentialStore.getGeneration() +
+      " loaded from protected local state.\n"
+    );
+
+    let shuttingDown = false;
+    async function shutdown(signal: string): Promise<void> {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      process.stderr.write("OMEGA MCP HTTP shutting down (" + signal + ")\n");
+      await new Promise<void>(resolve => httpServer.close(() => resolve()));
+      await closeMcpHandler();
+      await credentialStore.close();
+    }
+
+    httpServer.on("error", () => {
+      telemetry.emit({ event: "http_server_error", outcome: "error" });
+      process.exitCode = 1;
+      void shutdown("HTTP_ERROR").catch(() => {
+        process.stderr.write("OMEGA MCP HTTP shutdown encountered an error.\n");
+      });
+    });
+
+    process.once("SIGINT", () => {
+      void shutdown("SIGINT").catch(() => {
+        process.stderr.write("OMEGA MCP HTTP shutdown encountered an error.\n");
+      });
+    });
+    process.once("SIGTERM", () => {
+      void shutdown("SIGTERM").catch(() => {
+        process.stderr.write("OMEGA MCP HTTP shutdown encountered an error.\n");
+      });
+    });
   } catch (error) {
-    await mcpHandler.close().catch(() => undefined);
+    await closeMcpHandler().catch(() => undefined);
     await credentialStore.close().catch(() => undefined);
     throw error;
   }
-
-  process.stderr.write(
-    "OMEGA MCP Streamable HTTP listening on " + config.host + ":" + config.port + "/mcp\n"
-  );
-  process.stderr.write(
-    "Credential registry generation " + credentialStore.getGeneration() +
-    " loaded from protected local state.\n"
-  );
-
-  let shuttingDown = false;
-  async function shutdown(signal: string): Promise<void> {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    process.stderr.write("OMEGA MCP HTTP shutting down (" + signal + ")\n");
-    await new Promise<void>(resolve => httpServer.close(() => resolve()));
-    await mcpHandler.close();
-    await credentialStore.close();
-  }
-
-  process.once("SIGINT", () => { void shutdown("SIGINT"); });
-  process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
 }
 
 void main().catch(error => {
