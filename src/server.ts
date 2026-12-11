@@ -5,6 +5,7 @@ import { BoundedScheduler } from "./core/scheduler.js";
 import { ReadThroughCache } from "./core/cache.js";
 import { AdapterRegistry } from "./adapters/registry.js";
 import { StderrTelemetry } from "./core/telemetry.js";
+import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -18,12 +19,20 @@ for (const id of ["server-cas", "ocaf", "knowledge-projects", "omega-x", "newgpt
 
 export type TransportMode = "stdio" | "streamable-http";
 
-export function createOmegaMcpServer(transportMode: TransportMode): McpServer {
+export function createOmegaMcpServer(
+  transportMode: TransportMode,
+  authInfo?: McpCallerIdentity
+): McpServer {
   const server = new McpServer({ name: "omega-mcp-server", version: "0.1.0" });
 
   server.registerTool("omega_health", {
     description: "Return OMEGA MCP Server liveness and implementation status.",
-    inputSchema: {}
+    inputSchema: {},
+    ...(transportMode === "stdio" ? {} : {
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["system.health"])
+        ? undefined
+        : { scopes: ["system.health"] }
+    })
   }, async () => ({
     content: [{ type: "text", text: JSON.stringify({
       status: "ok",
@@ -36,7 +45,12 @@ export function createOmegaMcpServer(transportMode: TransportMode): McpServer {
 
   server.registerTool("omega_runtime_stats", {
     description: "Return bounded scheduler and cache statistics. No payloads or credentials are exposed.",
-    inputSchema: {}
+    inputSchema: {},
+    ...(transportMode === "stdio" ? {} : {
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["runtime.read"])
+        ? undefined
+        : { scopes: ["runtime.read"] }
+    })
   }, async () => ({
     content: [{ type: "text", text: JSON.stringify({
       scheduler: scheduler.stats,
@@ -46,7 +60,12 @@ export function createOmegaMcpServer(transportMode: TransportMode): McpServer {
 
   server.registerTool("omega_scheduler_probe", {
     description: "Run a bounded no-side-effect scheduler probe for latency and cancellation diagnostics.",
-    inputSchema: { delayMs: z.number().int().min(0).max(1000).default(0) }
+    inputSchema: { delayMs: z.number().int().min(0).max(1000).default(0) },
+    ...(transportMode === "stdio" ? {} : {
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["runtime.probe"])
+        ? undefined
+        : { scopes: ["runtime.probe"] }
+    })
   }, async ({ delayMs }) => {
     const started = performance.now();
     try {
