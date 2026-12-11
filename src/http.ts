@@ -33,7 +33,14 @@ async function main(): Promise<void> {
   const credentialStore = await CredentialStore.open(
     config.bootstrapClientCredentialsJson,
     config.credentialStorePath,
-    { role: config.replication.role }
+    config.replication.role === "standalone"
+      ? { role: "standalone" }
+      : {
+          role: config.replication.role,
+          clusterId: requireReplicationValue(config.replication.clusterId, "clusterId"),
+          nodeId: requireReplicationValue(config.replication.nodeId, "nodeId"),
+          authorityNodeId: requireReplicationValue(config.replication.authorityNodeId, "authorityNodeId")
+        }
   );
 
   let publisher: CredentialReplicationPublisher | undefined;
