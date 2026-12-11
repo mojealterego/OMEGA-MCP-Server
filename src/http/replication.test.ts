@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseClientCredentials } from "./clients.js";
 import {
   createCredentialReplicationAck,
   createCredentialReplicationSnapshot,
   CredentialReplicationPublisher,
+  HttpCredentialReplicationTransport,
   verifyCredentialReplicationAck,
   verifyCredentialReplicationSnapshot,
   type CredentialReplicationIdentity,
@@ -66,6 +67,10 @@ function createSnapshot(overrides: Partial<{
     leaseSeconds: overrides.leaseSeconds ?? identity.leaseSeconds
   }, authoritySecret, now);
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("credential replication protocol", () => {
   it("signs a digest-only full snapshot and verifies its target and lease", () => {
@@ -136,6 +141,43 @@ describe("credential replication protocol", () => {
     expect(() => verifyCredentialReplicationAck(
       ack, peer, identity, 8, now
     )).toThrow(/acknowledgement failed verification/);
+  });
+
+  it("bounds declared ACK Content-Length before reading the response body", async () => {
+    const transport = new HttpCredentialReplicationTransport();
+    const response = new Response("x".repeat(9000), {
+      status: 200,
+      headers: { "content-length": "9000" }
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+
+    await expect(transport.send(
+      peer.url,
+      createSnapshot(),
+      new AbortController().signal
+    )).rejects.toThrow(/exceeds size limit/);
+  });
+
+  it("bounds streamed ACK bodies when Content-Length is absent", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(9000));
+        controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const response = new Response(body, { status: 200 });
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+
+    await expect(new HttpCredentialReplicationTransport().send(
+      peer.url,
+      createSnapshot(),
+      new AbortController().signal
+    )).rejects.toThrow(/exceeds size limit/);
+    expect(cancelled).toBe(true);
   });
 
   it("publishes the authority snapshot and reports unreachable replicas without leaking secrets", async () => {
