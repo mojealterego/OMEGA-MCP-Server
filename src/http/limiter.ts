@@ -67,7 +67,6 @@ export class ClientRequestLimiter {
       if (!incomingIds.has(clientId)) {
         state.enabled = false;
         state.maxConcurrent = 0;
-        state.tokens = 0;
         if (state.inFlight === 0) this.clients.delete(clientId);
       }
     }
