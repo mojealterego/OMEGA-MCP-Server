@@ -306,11 +306,13 @@ describe("protected HTTP server", () => {
     expect(denied.status).toBe(429);
     expect(handlerCallsForAbortTest).toBe(1);
     expect(metrics.snapshot().inFlight).toBe(1);
+    expect(metrics.snapshot().outcomes.aborted).toBe(0);
     resolveWork?.();
     const afterSettle = await send(port, validHeaders);
     expect(afterSettle.status).toBe(200);
     expect(handlerCallsForAbortTest).toBe(2);
     expect(metrics.snapshot().inFlight).toBe(0);
+    expect(metrics.snapshot().outcomes.aborted).toBe(1);
   });
 
   it("isolates rate and concurrency quotas between distinct client identities", async () => {
