@@ -632,10 +632,10 @@ export class CredentialReplicationPublisher {
     if (this.timer !== undefined || this.peers.length === 0) return;
     const intervalMs = Math.max(1000, Math.floor(this.identity.leaseSeconds * 1000 / 3));
     this.timer = setInterval(() => {
-      void this.syncNow();
+      void this.syncNow().catch(() => undefined);
     }, intervalMs);
     this.timer.unref();
-    void this.syncNow();
+    void this.syncNow().catch(() => undefined);
   }
 
   stop(): void {
@@ -693,7 +693,7 @@ export class CredentialReplicationPublisher {
       this.running = false;
       if (this.resyncRequested && this.timer !== undefined) {
         this.resyncRequested = false;
-        queueMicrotask(() => { void this.syncNow(); });
+        queueMicrotask(() => { void this.syncNow().catch(() => undefined); });
       } else {
         this.resyncRequested = false;
       }
