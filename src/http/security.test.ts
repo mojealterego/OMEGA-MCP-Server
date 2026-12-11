@@ -165,6 +165,17 @@ describe("HTTP configuration", () => {
     expect(config.replication.peers[0]?.secret).not.toBe(config.replication.peers[1]?.secret);
   });
 
+  it("rejects local bootstrap credentials on replica nodes", () => {
+    expect(() => loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "replica",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production",
+      OMEGA_CREDENTIAL_NODE_ID: "edge-01",
+      OMEGA_CREDENTIAL_AUTHORITY_NODE_ID: "vps-authority",
+      OMEGA_CREDENTIAL_REPLICATION_SECRET: "edge-01-pairwise-secret-shared-with-authority",
+      OMEGA_HTTP_CLIENTS_JSON: registry()
+    })).toThrow(/must not configure OMEGA_HTTP_CLIENTS_JSON/);
+  });
+
   it("requires a pairwise authority secret and distinct node ID on replicas", () => {
     expect(() => loadHttpConfig({
       OMEGA_CREDENTIAL_NODE_ROLE: "replica",
