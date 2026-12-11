@@ -12,7 +12,7 @@ function registry(token = tokenA, overrides: Record<string, unknown> = {}) {
   return JSON.stringify([{
     clientId: "newgpt-edge",
     token,
-    scopes: ["mcp.invoke", "system.health", "runtime.read"],
+    scopes: ["system.health", "runtime.read"],
     expiresAt: expiry,
     maxConcurrentRequests: 2,
     maxRequestsPerMinute: 60,
