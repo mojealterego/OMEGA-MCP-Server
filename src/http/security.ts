@@ -7,9 +7,9 @@ export interface HttpSecurityPolicy {
 }
 
 export interface HttpHeaders {
-  readonly host?: string | readonly string[];
-  readonly origin?: string | readonly string[];
-  readonly authorization?: string | readonly string[];
+  readonly host?: string | readonly string[] | undefined;
+  readonly origin?: string | readonly string[] | undefined;
+  readonly authorization?: string | readonly string[] | undefined;
 }
 
 export type HttpAccessDecision =
