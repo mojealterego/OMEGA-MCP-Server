@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 export const OMEGA_HTTP_SCOPES = [
+  "mcp.invoke",
   "system.health",
   "runtime.read",
   "runtime.probe",
@@ -84,7 +85,7 @@ export function parseClientCredentials(
       throw new Error("Every OMEGA HTTP client token must contain 32–4096 bearer-safe characters");
     }
     if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > OMEGA_HTTP_SCOPES.length) {
-      throw new Error("Every OMEGA HTTP client must have 1–4 scopes");
+      throw new Error("Every OMEGA HTTP client must have 1–5 scopes");
     }
     if (scopes.some(scope => typeof scope !== "string" || !SCOPE_SET.has(scope)) ||
         new Set(scopes).size !== scopes.length) {
@@ -100,6 +101,11 @@ export function parseClientCredentials(
       throw new Error("maxRequestsPerMinute must be an integer from 1 to 6000");
     }
 
+    if (!scopes.some(scope => scope !== "mcp.invoke")) {
+      throw new Error("Every OMEGA HTTP client must have at least one capability scope");
+    }
+
+    const effectiveScopes = ["mcp.invoke", ...scopes.filter(scope => scope !== "mcp.invoke")];
     const tokenDigest = createHash("sha256").update(token, "utf8").digest("hex");
     if (tokenDigests.has(tokenDigest)) {
       throw new Error("OMEGA HTTP client tokens must be unique");
@@ -110,7 +116,7 @@ export function parseClientCredentials(
     clients.push(Object.freeze({
       clientId,
       tokenDigest,
-      scopes: Object.freeze([...scopes]) as readonly OmegaHttpScope[],
+      scopes: Object.freeze(effectiveScopes) as readonly OmegaHttpScope[],
       expiresAt,
       maxConcurrentRequests,
       maxRequestsPerMinute
