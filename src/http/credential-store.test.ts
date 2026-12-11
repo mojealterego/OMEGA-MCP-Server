@@ -352,6 +352,13 @@ describe("durable credential store", () => {
       nodeId: "vps-authority",
       authorityNodeId: "vps-authority"
     })).rejects.toThrow(/identity mismatch/);
+
+    await expect(CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: "omega-prod",
+      nodeId: "edge-02",
+      authorityNodeId: "vps-authority"
+    })).rejects.toThrow(/role mismatch/);
   });
 
   it("migrates legacy v1 credentials to the baseline mcp.invoke scope atomically", async () => {
