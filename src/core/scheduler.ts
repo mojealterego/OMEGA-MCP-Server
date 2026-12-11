@@ -16,9 +16,10 @@ export interface SchedulerStats {
   readonly completed: number;
   readonly rejected: number;
 }
+type ScheduledWork<T> = (signal: AbortSignal) => Promise<T>;
 
 interface Job<T> {
-  readonly run: () => Promise<T>;
+  readonly run: ScheduledWork<T>;
   readonly resolve: (value: T) => void;
   readonly reject: (reason: unknown) => void;
   readonly deadlineAt: number;
@@ -44,7 +45,7 @@ export class BoundedScheduler {
       completed: this.completed, rejected: this.rejected });
   }
 
-  schedule<T>(run: () => Promise<T>, options: ScheduleOptions): Promise<T> {
+  schedule<T>(run: ScheduledWork<T>, options: ScheduleOptions): Promise<T> {
     if (!Number.isFinite(options.deadlineMs) || options.deadlineMs <= 0) {
       return Promise.reject(new Error("deadlineMs must be positive"));
     }
@@ -64,6 +65,7 @@ export class BoundedScheduler {
           const index = this.queue.indexOf(job as Job<unknown>);
           if (index >= 0) {
             this.queue.splice(index, 1);
+            job.signal?.removeEventListener("abort", job.abortListener!);
             reject(job.signal?.reason ?? new Error("Aborted"));
             this.pump();
           }
@@ -82,6 +84,7 @@ export class BoundedScheduler {
       if (index < 0) return;
       const job = this.queue.splice(index, 1)[0];
       if (!job) return;
+      if (job.abortListener) job.signal?.removeEventListener("abort", job.abortListener);
       if (job.signal?.aborted) {
         job.reject(job.signal.reason ?? new Error("Aborted"));
         continue;
@@ -97,20 +100,37 @@ export class BoundedScheduler {
   }
 
   private async execute(job: Job<unknown>): Promise<void> {
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectInterruption!: (reason: unknown) => void;
+    let interrupted = false;
+    const interruption = new Promise<never>((_, reject) => { rejectInterruption = reject; });
+    const interrupt = (reason: unknown): void => {
+      if (interrupted) return;
+      interrupted = true;
+      controller.abort(reason);
+      rejectInterruption(reason);
+    };
+    const externalAbort = (): void => interrupt(job.signal?.reason ?? new Error("Aborted"));
+    if (job.signal) job.signal.addEventListener("abort", externalAbort, { once: true });
+    const remaining = Math.max(1, job.deadlineAt - Date.now());
+    timer = setTimeout(() => interrupt(new DeadlineExceededError()), remaining);
+
+    // Keep the worker slot and serial key until the underlying operation actually settles.
+    // The caller may receive a deadline/cancellation immediately, but a non-cooperative
+    // adapter must never overlap a later mutation against the same device/resource.
+    const work = Promise.resolve().then(() => job.run(controller.signal));
+    void work.catch(() => undefined);
     try {
-      const remaining = Math.max(1, job.deadlineAt - Date.now());
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new DeadlineExceededError()), remaining);
-      });
-      const value = await Promise.race([job.run(), timeout]);
+      const value = await Promise.race([work, interruption]);
       job.resolve(value);
       this.completed++;
     } catch (error) {
       job.reject(error);
+      if (interrupted) await work.catch(() => undefined);
     } finally {
       if (timer) clearTimeout(timer);
-      if (job.abortListener) job.signal?.removeEventListener("abort", job.abortListener);
+      if (job.signal) job.signal.removeEventListener("abort", externalAbort);
       if (job.serialKey) this.activeKeys.delete(job.serialKey);
       this.active--;
       this.pump();
