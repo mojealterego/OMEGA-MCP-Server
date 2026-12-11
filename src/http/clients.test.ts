@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { parseClientCredentials } from "./clients.js";
+
+const now = 1_800_000_000;
+const tokenA = "client-a-token-which-has-more-than-32-characters";
+const tokenB = "client-b-token-which-has-more-than-32-characters";
+
+function rawClient(overrides: Record<string, unknown> = {}) {
+  return {
+    clientId: "newgpt-edge",
+    token: tokenA,
+    scopes: ["system.health", "runtime.read"],
+    expiresAt: now + 3600,
+    maxConcurrentRequests: 2,
+    maxRequestsPerMinute: 60,
+    ...overrides
+  };
+}
+
+describe("HTTP client registry configuration", () => {
+  it("parses bounded clients and derives secret digests", () => {
+    const [client] = parseClientCredentials(JSON.stringify([rawClient()]), now);
+    expect(client).toMatchObject({
+      clientId: "newgpt-edge",
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: now + 3600,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    });
+    expect(client?.tokenDigest).toHaveLength(64);
+    expect(client?.tokenDigest).not.toContain(tokenA);
+  });
+
+  it("rejects malformed, oversized and empty registries", () => {
+    expect(() => parseClientCredentials("", now)).toThrow();
+    expect(() => parseClientCredentials("not-json", now)).toThrow();
+    expect(() => parseClientCredentials("[]", now)).toThrow();
+    expect(() => parseClientCredentials("x".repeat(256 * 1024 + 1), now)).toThrow();
+  });
+
+  it("rejects duplicate identities and tokens", () => {
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient(),
+      rawClient({ clientId: "another-client", token: tokenB })
+    ]), now)).not.toThrow();
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient(),
+      rawClient({ clientId: "another-client" })
+    ]), now)).toThrow(/tokens must be unique/);
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient(),
+      rawClient({ token: tokenB })
+    ]), now)).toThrow(/IDs must be unique/);
+  });
+
+  it("rejects expired credentials and unknown scopes", () => {
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ expiresAt: now })
+    ]), now)).toThrow(/future Unix/);
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ scopes: ["admin.*"] })
+    ]), now)).toThrow(/unknown or duplicate scope/);
+  });
+
+  it("rejects unsafe quotas and unknown configuration fields", () => {
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ maxConcurrentRequests: 65 })
+    ]), now)).toThrow(/maxConcurrentRequests/);
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ maxRequestsPerMinute: 6001 })
+    ]), now)).toThrow(/maxRequestsPerMinute/);
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ isAdmin: true })
+    ]), now)).toThrow(/unsupported field/);
+  });
+});
