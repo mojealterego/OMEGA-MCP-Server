@@ -10,7 +10,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { parseClientCredentials, type ClientCredential, type OmegaHttpScope } from "./clients.js";
 
-const STATE_VERSION = 1;
+const STATE_VERSION = 2;
 const MAX_CREDENTIALS = 64;
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
 const HEX_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
@@ -48,6 +48,14 @@ export interface RevokedCredential {
   readonly clientId: string;
   readonly generation: number;
 }
+
+export type CredentialStoreRole = "standalone" | "authority" | "replica";
+
+export interface CredentialStoreOptions {
+  readonly role?: CredentialStoreRole;
+}
+
+export type ReplicatedSnapshotResult = "applied" | "unchanged";
 
 export interface CredentialManagementPort {
   getGeneration(): number;
@@ -194,8 +202,10 @@ export class CredentialStore implements CredentialManagementPort {
   private constructor(
     private readonly statePath: string,
     private readonly lock: LockHandle,
+    private readonly role: CredentialStoreRole,
     initialCredentials: readonly ClientCredential[],
-    generation: number
+    generation: number,
+    private replicationLeaseExpiresAt: number
   ) {
     this.credentials = initialCredentials;
     this.generation = generation;
@@ -204,8 +214,10 @@ export class CredentialStore implements CredentialManagementPort {
   static async open(
     bootstrap: readonly ClientCredential[] | string,
     statePath: string,
+    options: CredentialStoreOptions = {},
     nowEpochSeconds = Math.floor(Date.now() / 1000)
   ): Promise<CredentialStore> {
+    const role = options.role ?? "standalone";
     const absolutePath = resolve(statePath);
     const directory = dirname(absolutePath);
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -229,6 +241,7 @@ export class CredentialStore implements CredentialManagementPort {
 
       let credentials: readonly ClientCredential[] = Object.freeze([]);
       let generation = 0;
+      let replicationLeaseExpiresAt = 0;
       try {
         const fileStat = await lstat(absolutePath);
         if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
@@ -244,15 +257,27 @@ export class CredentialStore implements CredentialManagementPort {
         const parsed: unknown = JSON.parse(raw);
         if (
           !isRecord(parsed) ||
-          Object.keys(parsed).some(key => !["version", "generation", "credentials"].includes(key)) ||
-          parsed.version !== STATE_VERSION ||
+          Object.keys(parsed).some(key => ![
+            "version",
+            "generation",
+            "credentials",
+            "replicationLeaseExpiresAt"
+          ].includes(key)) ||
+          (parsed.version !== 1 && parsed.version !== STATE_VERSION) ||
           !boundedInteger(parsed.generation, 0, Number.MAX_SAFE_INTEGER) ||
-          !Array.isArray(parsed.credentials)
+          !Array.isArray(parsed.credentials) ||
+          (parsed.replicationLeaseExpiresAt !== undefined &&
+            !boundedInteger(parsed.replicationLeaseExpiresAt, 0, 4_102_444_800))
         ) {
           throw new Error("Credential state file has an invalid schema");
         }
-        credentials = validateCredentialSet(parsed.credentials, nowEpochSeconds);
+        if (role === "replica" && parsed.credentials.length === 0) {
+          credentials = Object.freeze([]);
+        } else {
+          credentials = validateCredentialSet(parsed.credentials, nowEpochSeconds);
+        }
         generation = parsed.generation;
+        replicationLeaseExpiresAt = parsed.replicationLeaseExpiresAt ?? 0;
         const needsScopeMigration = parsed.credentials.some(
           entry => isRecord(entry) &&
             Array.isArray(entry.scopes) &&
@@ -263,22 +288,51 @@ export class CredentialStore implements CredentialManagementPort {
           if (!Number.isSafeInteger(migratedGeneration)) {
             throw new Error("Credential registry generation is exhausted during scope migration");
           }
-          await CredentialStore.persistState(absolutePath, credentials, migratedGeneration);
+          await CredentialStore.persistState(
+            absolutePath,
+            credentials,
+            migratedGeneration,
+            replicationLeaseExpiresAt
+          );
           generation = migratedGeneration;
+        } else if (parsed.version === 1) {
+          await CredentialStore.persistState(
+            absolutePath,
+            credentials,
+            generation,
+            replicationLeaseExpiresAt
+          );
         }
       } catch (error) {
         if (isRecord(error) && error.code === "ENOENT") {
-          credentials = typeof bootstrap === "string"
-            ? parseClientCredentials(bootstrap, nowEpochSeconds)
-            : validateCredentialSet(bootstrap, nowEpochSeconds);
-          credentials = validateCredentialSet(credentials, nowEpochSeconds);
-          await CredentialStore.persistState(absolutePath, credentials, generation);
+          if (role === "replica") {
+            credentials = Object.freeze([]);
+            replicationLeaseExpiresAt = 0;
+          } else {
+            credentials = typeof bootstrap === "string"
+              ? parseClientCredentials(bootstrap, nowEpochSeconds)
+              : validateCredentialSet(bootstrap, nowEpochSeconds);
+            credentials = validateCredentialSet(credentials, nowEpochSeconds);
+          }
+          await CredentialStore.persistState(
+            absolutePath,
+            credentials,
+            generation,
+            replicationLeaseExpiresAt
+          );
         } else {
           throw error;
         }
       }
 
-      return new CredentialStore(absolutePath, lockHandle, credentials, generation);
+      return new CredentialStore(
+        absolutePath,
+        lockHandle,
+        role,
+        credentials,
+        generation,
+        replicationLeaseExpiresAt
+      );
     } catch (error) {
       if (lockHandle !== undefined) {
         await lockHandle.handle.close().catch(() => undefined);
@@ -290,6 +344,20 @@ export class CredentialStore implements CredentialManagementPort {
 
   getCredentials(): readonly ClientCredential[] {
     return this.credentials;
+  }
+
+  getCredentialsForAuthentication(nowEpochSeconds = Math.floor(Date.now() / 1000)): readonly ClientCredential[] {
+    if (this.role === "replica" && (
+      this.generation === 0 ||
+      this.replicationLeaseExpiresAt <= nowEpochSeconds
+    )) {
+      throw new Error("Replica credential snapshot lease is absent or expired");
+    }
+    return this.credentials;
+  }
+
+  getRole(): CredentialStoreRole {
+    return this.role;
   }
 
   getGeneration(): number {
@@ -307,6 +375,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   issue(input: IssueCredentialInput): Promise<IssuedCredential> {
+    this.ensureWritable();
     const safeInput: IssueCredentialInput = Object.freeze({
       ...input,
       scopes: Object.freeze([...input.scopes])
@@ -342,6 +411,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   rotate(clientId: string): Promise<IssuedCredential> {
+    this.ensureWritable();
     return this.enqueue(async () => {
       this.ensureOpen();
       const now = Math.floor(Date.now() / 1000);
@@ -374,6 +444,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   revoke(clientId: string): Promise<RevokedCredential> {
+    this.ensureWritable();
     return this.enqueue(async () => {
       this.ensureOpen();
       const existing = this.credentials.find(credential => credential.clientId === clientId);
@@ -405,6 +476,68 @@ export class CredentialStore implements CredentialManagementPort {
     });
   }
 
+  async applyReplicatedSnapshot(
+    credentialsInput: unknown,
+    generation: number,
+    leaseExpiresAt: number
+  ): Promise<ReplicatedSnapshotResult> {
+    return this.enqueue(async () => {
+      this.ensureOpen();
+      if (this.role !== "replica") {
+        throw new Error("Only replica nodes may apply credential snapshots");
+      }
+      if (!boundedInteger(generation, 1, Number.MAX_SAFE_INTEGER)) {
+        throw new Error("Replicated credential generation is invalid");
+      }
+      const now = Math.floor(Date.now() / 1000);
+      if (
+        !boundedInteger(leaseExpiresAt, now + 1, now + 300)
+      ) {
+        throw new Error("Replicated credential lease is invalid or too long");
+      }
+      const incoming = validateCredentialSet(
+        Array.isArray(credentialsInput) ? credentialsInput : [],
+        now
+      );
+      const incomingHash = CredentialStore.snapshotHash(incoming);
+      const currentHash = CredentialStore.snapshotHash(this.credentials);
+
+      if (generation < this.generation) {
+        throw new Error("Stale credential replication generation");
+      }
+      if (generation === this.generation) {
+        if (incomingHash !== currentHash) {
+          throw new Error("Credential replication generation conflict");
+        }
+        await CredentialStore.persistState(
+          this.statePath,
+          this.credentials,
+          this.generation,
+          leaseExpiresAt
+        );
+        this.replicationLeaseExpiresAt = leaseExpiresAt;
+        return "unchanged";
+      }
+
+      await CredentialStore.persistState(
+        this.statePath,
+        incoming,
+        generation,
+        leaseExpiresAt
+      );
+      this.credentials = incoming;
+      this.generation = generation;
+      this.replicationLeaseExpiresAt = leaseExpiresAt;
+      return "applied";
+    });
+  }
+
+  private ensureWritable(): void {
+    if (this.role === "replica") {
+      throw new Error("Credential mutations are disabled on replica nodes");
+    }
+  }
+
   private ensureOpen(): void {
     if (this.closed) throw new Error("Credential store is closed");
   }
@@ -420,20 +553,41 @@ export class CredentialStore implements CredentialManagementPort {
     if (!Number.isSafeInteger(nextGeneration)) {
       throw new Error("Credential registry generation is exhausted");
     }
-    await CredentialStore.persistState(this.statePath, credentials, nextGeneration);
+    await CredentialStore.persistState(
+      this.statePath,
+      credentials,
+      nextGeneration,
+      this.replicationLeaseExpiresAt
+    );
     this.credentials = credentials;
     this.generation = nextGeneration;
+  }
+
+  private static snapshotHash(credentials: readonly ClientCredential[]): string {
+    const canonical = [...credentials]
+      .sort((left, right) => left.clientId.localeCompare(right.clientId))
+      .map(credential => ({
+        clientId: credential.clientId,
+        tokenDigest: credential.tokenDigest,
+        scopes: [...credential.scopes].sort(),
+        expiresAt: credential.expiresAt,
+        maxConcurrentRequests: credential.maxConcurrentRequests,
+        maxRequestsPerMinute: credential.maxRequestsPerMinute
+      }));
+    return createHash("sha256").update(JSON.stringify(canonical), "utf8").digest("hex");
   }
 
   private static async persistState(
     statePath: string,
     credentials: readonly ClientCredential[],
-    generation: number
+    generation: number,
+    replicationLeaseExpiresAt = 0
   ): Promise<void> {
     const temporaryPath = statePath + ".tmp-" + randomUUID();
     const contents = JSON.stringify({
       version: STATE_VERSION,
       generation,
+      replicationLeaseExpiresAt,
       credentials
     }) + "\n";
     let renamed = false;
