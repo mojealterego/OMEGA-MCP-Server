@@ -107,7 +107,8 @@ export function loadHttpConfig(
   );
   const clusterIdRaw = env.OMEGA_CREDENTIAL_CLUSTER_ID?.trim() || "";
   const nodeIdRaw = env.OMEGA_CREDENTIAL_NODE_ID?.trim() || "";
-  const authorityNodeIdRaw = env.OMEGA_CREDENTIAL_AUTHORITY_NODE_ID?.trim() || nodeIdRaw;
+  const configuredAuthorityNodeId = env.OMEGA_CREDENTIAL_AUTHORITY_NODE_ID?.trim() ?? "";
+  const authorityNodeIdRaw = configuredAuthorityNodeId || nodeIdRaw;
   const nodePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
   const peersRaw = env.OMEGA_CREDENTIAL_REPLICA_PEERS_JSON?.trim() || "";
   const signingSecret = env.OMEGA_CREDENTIAL_REPLICATION_SECRET?.trim() || "";
@@ -117,7 +118,7 @@ export function loadHttpConfig(
     if (
       clusterIdRaw.length > 0 ||
       nodeIdRaw.length > 0 ||
-      env.OMEGA_CREDENTIAL_AUTHORITY_NODE_ID?.trim().length > 0 ||
+      configuredAuthorityNodeId.length > 0 ||
       peersRaw.length > 0 ||
       signingSecret.length > 0
     ) {
