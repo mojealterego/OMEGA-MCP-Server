@@ -104,7 +104,7 @@ export function createOmegaMcpServer(
         const issued = await credentialManager.issue({
           clientId,
           scopes,
-          expiresAt: Math.floor(Date.now() / 1000) + expiresInSeconds,
+          expiresInSeconds,
           maxConcurrentRequests,
           maxRequestsPerMinute
         });
