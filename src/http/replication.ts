@@ -579,6 +579,8 @@ export class HttpCredentialReplicationTransport implements CredentialReplication
 export class CredentialReplicationPublisher {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
+  private resyncRequested = false;
+  private readonly activeControllers = new Set<AbortController>();
 
   constructor(
     private readonly identity: CredentialReplicationIdentity,
@@ -602,12 +604,15 @@ export class CredentialReplicationPublisher {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    for (const controller of this.activeControllers) controller.abort();
+    this.activeControllers.clear();
   }
 
   async syncNow(): Promise<CredentialReplicationResult> {
     const snapshotState = this.source.getReplicationSnapshot();
     const generation = snapshotState.generation;
     if (this.running) {
+      this.resyncRequested = true;
       return {
         generation,
         peers: this.peers.map(peer => ({ nodeId: peer.nodeId, status: "pending" }))
@@ -627,6 +632,7 @@ export class CredentialReplicationPublisher {
           leaseSeconds: this.identity.leaseSeconds
         }, peer.secret);
         const controller = new AbortController();
+        this.activeControllers.add(controller);
         try {
           const rawAck = await this.transport.send(peer.url, snapshot, controller.signal);
           verifyCredentialReplicationAck(
@@ -639,12 +645,19 @@ export class CredentialReplicationPublisher {
         } catch {
           return { nodeId: peer.nodeId, status: "pending" as const };
         } finally {
+          this.activeControllers.delete(controller);
           controller.abort();
         }
       }));
       return Object.freeze({ generation, peers: Object.freeze(results) });
     } finally {
       this.running = false;
+      if (this.resyncRequested && this.timer !== undefined) {
+        this.resyncRequested = false;
+        queueMicrotask(() => { void this.syncNow(); });
+      } else {
+        this.resyncRequested = false;
+      }
     }
   }
 }
