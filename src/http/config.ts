@@ -47,8 +47,7 @@ function isLoopback(host: string): boolean {
 }
 
 export function loadHttpConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  nowEpochSeconds = Math.floor(Date.now() / 1000)
+  env: NodeJS.ProcessEnv = process.env
 ): HttpRuntimeConfig {
   const host = env.OMEGA_HTTP_HOST?.trim() || "127.0.0.1";
   const port = integerEnv(env, "OMEGA_HTTP_PORT", 8787, 1, 65535);
