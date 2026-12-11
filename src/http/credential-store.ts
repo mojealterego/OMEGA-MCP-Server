@@ -156,10 +156,7 @@ function validateCredentialSet(
   return Object.freeze(credentials);
 }
 
-function validateIssueInput(
-  input: IssueCredentialInput,
-  nowEpochSeconds: number
-): IssueCredentialInput {
+function validateIssueInput(input: IssueCredentialInput): IssueCredentialInput {
   if (!CLIENT_ID_PATTERN.test(input.clientId)) throw new Error("Invalid client ID");
   if (
     !Array.isArray(input.scopes) ||
@@ -292,7 +289,7 @@ export class CredentialStore implements CredentialManagementPort {
     return this.enqueue(async () => {
       this.ensureOpen();
       const now = Math.floor(Date.now() / 1000);
-      validateIssueInput(input, now);
+      validateIssueInput(input);
       if (this.credentials.some(credential => credential.clientId === input.clientId)) {
         throw new Error("Client ID already exists");
       }
@@ -311,7 +308,7 @@ export class CredentialStore implements CredentialManagementPort {
       });
       const next = Object.freeze([...this.credentials, credential]);
       await this.commit(next);
-      return Object.freeze({ clientId: input.clientId, token, expiresAt: input.expiresAt });
+      return Object.freeze({ clientId: input.clientId, token, expiresAt: credential.expiresAt });
     });
   }
 
