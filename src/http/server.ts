@@ -4,6 +4,7 @@ import type { HttpRuntimeConfig } from "./config.js";
 import { authorizeHttpRequest, type AuthenticatedClient } from "./security.js";
 import { ClientRequestLimiter } from "./limiter.js";
 import type { TelemetrySink } from "../core/telemetry.js";
+import { runtimeMetrics, type BoundedRuntimeMetrics, type RequestMetricOutcome } from "../core/metrics.js";
 
 export type NodeMcpRequestHandler = (
   request: IncomingMessage & { auth?: AuthenticatedClient },
@@ -33,9 +34,24 @@ export function createProtectedHttpServer(
   config: HttpRuntimeConfig,
   nodeHandler: NodeMcpRequestHandler,
   telemetry: TelemetrySink,
-  limiter = new ClientRequestLimiter(config.security.clients)
+  limiter = new ClientRequestLimiter(config.security.clients),
+  metrics: BoundedRuntimeMetrics = runtimeMetrics
 ): Server {
   return createServer((request, response) => {
+    const finishMetric = metrics.begin();
+    let metricFinished = false;
+    const completeMetric = (outcome: RequestMetricOutcome): void => {
+      if (metricFinished) return;
+      metricFinished = true;
+      finishMetric(outcome);
+    };
+    response.once("finish", () => {
+      const status = response.statusCode;
+      completeMetric(status >= 500 ? "error" : status >= 400 ? "rejected" : "success");
+    });
+    response.once("close", () => {
+      if (!response.writableFinished) completeMetric("aborted");
+    });
     const requestTarget = request.url ?? "";
     if (!requestTarget.startsWith("/") || requestTarget.startsWith("//")) {
       reject(response, 400, "Invalid request target");
