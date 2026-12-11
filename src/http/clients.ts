@@ -10,7 +10,6 @@ export type OmegaHttpScope = (typeof OMEGA_HTTP_SCOPES)[number];
 
 export interface ClientCredential {
   readonly clientId: string;
-  readonly token: string;
   readonly tokenDigest: string;
   readonly scopes: readonly OmegaHttpScope[];
   readonly expiresAt: number;
@@ -90,7 +89,7 @@ export function parseClientCredentials(
         new Set(scopes).size !== scopes.length) {
       throw new Error("OMEGA HTTP client contains an unknown or duplicate scope");
     }
-    if (!boundedInteger(expiresAt, nowEpochSeconds + 1, 4_102_444_800)) {
+    if (!boundedInteger(expiresAt, 1, 4_102_444_800)) {
       throw new Error("Every OMEGA HTTP client requires a future Unix expiresAt timestamp");
     }
     if (!boundedInteger(maxConcurrentRequests, 1, 64)) {
@@ -109,13 +108,16 @@ export function parseClientCredentials(
     tokenDigests.add(tokenDigest);
     clients.push(Object.freeze({
       clientId,
-      token,
       tokenDigest,
       scopes: Object.freeze([...scopes]) as readonly OmegaHttpScope[],
       expiresAt,
       maxConcurrentRequests,
       maxRequestsPerMinute
     }));
+  }
+
+  if (!clients.some(client => client.expiresAt > nowEpochSeconds)) {
+    throw new Error("OMEGA_HTTP_CLIENTS_JSON must contain at least one active client");
   }
 
   return Object.freeze(clients);
