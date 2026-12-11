@@ -34,7 +34,7 @@ The stdio process writes protocol messages to stdout. Diagnostics go to stderr.
 HTTP runs as a separate process and does not expose the stdio transport on a network socket:
 
 ```bash
-export OMEGA_HTTP_BEARER_TOKEN="$(openssl rand -base64 48 | tr -d '\\n')"
+export OMEGA_HTTP_BEARER_TOKEN="$(openssl rand -base64 48 | tr -d '\n')"
 npm run start:http
 ```
 
