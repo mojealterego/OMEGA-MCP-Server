@@ -40,17 +40,29 @@ export function createProtectedHttpServer(
   return createServer((request, response) => {
     const finishMetric = metrics.begin();
     let metricFinished = false;
+    let dispatched = false;
+    let handlerSettled = false;
+    let responseOutcome: RequestMetricOutcome | undefined;
     const completeMetric = (outcome: RequestMetricOutcome): void => {
       if (metricFinished) return;
       metricFinished = true;
       finishMetric(outcome);
     };
+    const tryCompleteMetric = (): void => {
+      if (responseOutcome !== undefined && (!dispatched || handlerSettled)) {
+        completeMetric(responseOutcome);
+      }
+    };
     response.once("finish", () => {
       const status = response.statusCode;
-      completeMetric(status >= 500 ? "error" : status >= 400 ? "rejected" : "success");
+      responseOutcome = status >= 500 ? "error" : status >= 400 ? "rejected" : "success";
+      tryCompleteMetric();
     });
     response.once("close", () => {
-      if (!response.writableFinished) completeMetric("aborted");
+      if (!response.writableFinished) {
+        responseOutcome = "aborted";
+        tryCompleteMetric();
+      }
     });
     const requestTarget = request.url ?? "";
     if (!requestTarget.startsWith("/") || requestTarget.startsWith("//")) {
@@ -125,8 +137,15 @@ export function createProtectedHttpServer(
       released = true;
       lease.release();
     };
+    dispatched = true;
     try {
       void Promise.resolve(nodeHandler(authenticatedRequest, response))
+        .then(() => {
+          if (!response.writableEnded && !response.destroyed) {
+            if (!response.headersSent) reject(response, 500, "MCP handler ended without a response");
+            else response.destroy();
+          }
+        })
         .catch(() => {
           telemetry.emit({ event: "http_dispatch_error", outcome: "error" });
           if (!response.headersSent) {
@@ -135,12 +154,18 @@ export function createProtectedHttpServer(
             response.destroy();
           }
         })
-        .finally(release);
+        .finally(() => {
+          handlerSettled = true;
+          release();
+          tryCompleteMetric();
+        });
     } catch {
       telemetry.emit({ event: "http_dispatch_error", outcome: "error" });
+      handlerSettled = true;
       release();
       if (!response.headersSent) reject(response, 500, "Internal server error");
       else response.destroy();
+      tryCompleteMetric();
     }
   });
 }
