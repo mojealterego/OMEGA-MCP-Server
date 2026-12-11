@@ -58,7 +58,6 @@ Relevant configuration:
 | `OMEGA_HTTP_PORT` | `8787` | TCP port |
 | `OMEGA_HTTP_CLIENTS_JSON` | first boot | Bootstrap JSON registry; required only when the durable state file does not exist |
 | `OMEGA_HTTP_CREDENTIAL_STORE_PATH` | `.omega-state/http-clients.json` | Durable digest-only credential state; directory mode 0700, file mode 0600 |
-
 | `OMEGA_HTTP_ALLOWED_HOSTS` | bind hostname | Comma-separated Host hostname allowlist, without ports |
 | `OMEGA_HTTP_ALLOWED_ORIGINS` | empty | Exact comma-separated serialized origins |
 | `OMEGA_HTTP_MAX_BODY_BYTES` | `1048576` | Request body limit (1 KiB–4 MiB) |
