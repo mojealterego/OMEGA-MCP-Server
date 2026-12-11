@@ -9,7 +9,7 @@ import {
   unlink
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import type { ClientCredential, OmegaHttpScope } from "./clients.js";
+import { parseClientCredentials, type ClientCredential, type OmegaHttpScope } from "./clients.js";
 
 const STATE_VERSION = 1;
 const MAX_CREDENTIALS = 64;
@@ -208,7 +208,7 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   static async open(
-    initialCredentials: readonly ClientCredential[],
+    bootstrap: readonly ClientCredential[] | string,
     statePath: string,
     nowEpochSeconds = Math.floor(Date.now() / 1000)
   ): Promise<CredentialStore> {
@@ -259,7 +259,10 @@ export class CredentialStore implements CredentialManagementPort {
         generation = parsed.generation;
       } catch (error) {
         if (isRecord(error) && error.code === "ENOENT") {
-          credentials = validateCredentialSet(initialCredentials, nowEpochSeconds);
+          credentials = typeof bootstrap === "string"
+            ? parseClientCredentials(bootstrap, nowEpochSeconds)
+            : validateCredentialSet(bootstrap, nowEpochSeconds);
+          credentials = validateCredentialSet(credentials, nowEpochSeconds);
           await CredentialStore.persistState(absolutePath, credentials, generation);
         } else {
           throw error;
