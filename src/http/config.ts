@@ -113,6 +113,10 @@ export function loadHttpConfig(
   const peersRaw = env.OMEGA_CREDENTIAL_REPLICA_PEERS_JSON?.trim() || "";
   const signingSecret = env.OMEGA_CREDENTIAL_REPLICATION_SECRET?.trim() || "";
 
+  if (role === "replica" && bootstrapClientCredentialsJson.length > 0) {
+    throw new Error("Replica nodes must not configure OMEGA_HTTP_CLIENTS_JSON; credentials arrive only from the authority");
+  }
+
   let peers: CredentialReplicationPeer[] = [];
   if (role === "standalone") {
     if (
