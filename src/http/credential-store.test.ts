@@ -91,6 +91,28 @@ describe("durable credential store", () => {
     await store.close();
   });
 
+  it("requires a backup administrator before rotating the last active administrator", async () => {
+    const { store } = await createStore();
+    await expect(store.rotate("bootstrap-admin")).rejects.toThrow(/last active/);
+    expect(store.getGeneration()).toBe(0);
+
+    const backup = await store.issue({
+      clientId: "backup-admin",
+      scopes: ["system.health", "credentials.manage"],
+      expiresInSeconds: 7200,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    });
+    expect(authorize(store, backup.token)).toBe(true);
+    expect(store.getGeneration()).toBe(1);
+
+    const rotated = await store.rotate("bootstrap-admin");
+    expect(authorize(store, adminToken)).toBe(false);
+    expect(authorize(store, rotated.token)).toBe(true);
+    expect(authorize(store, backup.token)).toBe(true);
+    await store.close();
+  });
+
   it("issues a scoped client and returns its token only from the issue result", async () => {
     const { store, statePath } = await createStore();
     const issued = await store.issue({
