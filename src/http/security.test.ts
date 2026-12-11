@@ -22,7 +22,7 @@ function registry(token = tokenA, overrides: Record<string, unknown> = {}) {
 
 function policy(token = tokenA, overrides: Record<string, unknown> = {}) {
   return {
-    clients: parseClientCredentials(registry(token, overrides), now),
+    clients: parseClientCredentials(registry(token, overrides)),
     allowedHostnames: new Set(["127.0.0.1", "localhost"]),
     allowedOrigins: new Set(["https://console.example"])
   };
@@ -34,7 +34,7 @@ describe("HTTP request security", () => {
       host: "127.0.0.1:8787",
       origin: "https://console.example",
       authorization: "Bearer " + tokenA
-    }, policy(), now);
+    }, policy());
     expect(decision).toMatchObject({
       allowed: true,
       authInfo: {
@@ -49,14 +49,14 @@ describe("HTTP request security", () => {
     expect(authorizeHttpRequest({
       host: "localhost",
       authorization: "Bearer " + tokenA
-    }, policy(), now).allowed).toBe(true);
+    }, policy()).allowed).toBe(true);
   });
 
   it("rejects DNS rebinding and malformed Host values", () => {
     for (const host of ["attacker.example", "127.0.0.1.attacker.example", "user@127.0.0.1", "127.0.0.1,evil"]) {
       expect(authorizeHttpRequest({
         host, authorization: "Bearer " + tokenA
-      }, policy(), now)).toMatchObject({ allowed: false, status: 403, reason: "host" });
+      }, policy())).toMatchObject({ allowed: false, status: 403, reason: "host" });
     }
   });
 
@@ -64,19 +64,19 @@ describe("HTTP request security", () => {
     for (const origin of ["https://evil.example", "null", "https://console.example/path"]) {
       expect(authorizeHttpRequest({
         host: "127.0.0.1", origin, authorization: "Bearer " + tokenA
-      }, policy(), now)).toMatchObject({ allowed: false, status: 403, reason: "origin" });
+      }, policy())).toMatchObject({ allowed: false, status: 403, reason: "origin" });
     }
     expect(authorizeHttpRequest({
       host: "127.0.0.1",
       origin: ["https://console.example", "https://evil.example"],
       authorization: "Bearer " + tokenA
-    }, policy(), now)).toMatchObject({ allowed: false, status: 403, reason: "origin" });
+    }, policy())).toMatchObject({ allowed: false, status: 403, reason: "origin" });
   });
 
   it("rejects unknown and expired client tokens", () => {
     expect(authorizeHttpRequest({
       host: "127.0.0.1", authorization: "Bearer " + tokenB
-    }, policy(), now)).toMatchObject({ allowed: false, status: 401, reason: "authorization" });
+    }, policy())).toMatchObject({ allowed: false, status: 401, reason: "authorization" });
 
     expect(authorizeHttpRequest({
       host: "127.0.0.1", authorization: "Bearer " + tokenA
@@ -89,33 +89,36 @@ describe("HTTP request security", () => {
     for (const authorization of [undefined, "Basic abc", "Bearer short", "Bearer " + tokenA + " extra"]) {
       expect(authorizeHttpRequest({
         host: "127.0.0.1", authorization
-      }, policy(), now)).toMatchObject({ allowed: false, status: 401, reason: "authorization" });
+      }, policy())).toMatchObject({ allowed: false, status: 401, reason: "authorization" });
     }
     expect(authorizeHttpRequest({
       host: "127.0.0.1",
       authorization: ["Bearer " + tokenA, "Bearer " + tokenB]
-    }, policy(), now)).toMatchObject({ allowed: false, status: 401, reason: "authorization" });
+    }, policy())).toMatchObject({ allowed: false, status: 401, reason: "authorization" });
   });
 });
 
 describe("HTTP configuration", () => {
-  it("defaults to loopback and requires a valid client registry", () => {
-    expect(() => loadHttpConfig({ OMEGA_HTTP_CLIENTS_JSON: registry() }, now)).not.toThrow();
-    expect(() => loadHttpConfig({}, now)).toThrow(/OMEGA_HTTP_CLIENTS_JSON/);
+  it("defers bootstrap JSON parsing until the durable store is created", () => {
+    const withBootstrap = loadHttpConfig({ OMEGA_HTTP_CLIENTS_JSON: registry() });
+    const withoutBootstrap = loadHttpConfig({});
+    expect(withBootstrap.bootstrapClientCredentialsJson).toContain("newgpt-edge");
+    expect(withoutBootstrap.bootstrapClientCredentialsJson).toBe("");
+    expect(withoutBootstrap.host).toBe("127.0.0.1");
   });
 
   it("fails closed for non-loopback binds without proxy and allowlist settings", () => {
     expect(() => loadHttpConfig({
       OMEGA_HTTP_HOST: "0.0.0.0",
       OMEGA_HTTP_CLIENTS_JSON: registry()
-    }, now)).toThrow(/Non-loopback HTTP bind/);
+    })).toThrow(/Non-loopback HTTP bind/);
   });
 
   it("supports IPv6 loopback without widening the Host allowlist", () => {
     const config = loadHttpConfig({
       OMEGA_HTTP_HOST: "::1",
       OMEGA_HTTP_CLIENTS_JSON: registry()
-    }, now);
+    });
     expect(config.security.allowedHostnames.has("[::1]")).toBe(true);
   });
 
@@ -126,7 +129,7 @@ describe("HTTP configuration", () => {
       OMEGA_HTTP_ALLOWED_HOSTS: "mcp.example",
       OMEGA_HTTP_ALLOWED_ORIGINS: "https://console.example",
       OMEGA_HTTP_TLS_TERMINATED: "true"
-    }, now);
+    });
     expect(config.security.allowedHostnames.has("mcp.example")).toBe(true);
     expect(config.security.allowedOrigins.has("https://console.example")).toBe(true);
   });
@@ -135,10 +138,10 @@ describe("HTTP configuration", () => {
     expect(() => loadHttpConfig({
       OMEGA_HTTP_CLIENTS_JSON: registry(),
       OMEGA_HTTP_ALLOWED_ORIGINS: "https://example.test/path"
-    }, now)).toThrow(/OMEGA_HTTP_ALLOWED_ORIGINS/);
+    })).toThrow(/OMEGA_HTTP_ALLOWED_ORIGINS/);
     expect(() => loadHttpConfig({
       OMEGA_HTTP_CLIENTS_JSON: registry(),
       OMEGA_HTTP_MAX_BODY_BYTES: "0"
-    }, now)).toThrow(/OMEGA_HTTP_MAX_BODY_BYTES/);
+    })).toThrow(/OMEGA_HTTP_MAX_BODY_BYTES/);
   });
 });
