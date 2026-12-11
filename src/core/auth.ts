@@ -1,7 +1,7 @@
 export interface McpCallerIdentity {
   readonly token: string;
   readonly clientId: string;
-  readonly scopes: readonly string[];
+  readonly scopes: string[];
   readonly expiresAt?: number;
 }
 
