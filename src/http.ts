@@ -1,19 +1,15 @@
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createOmegaMcpServer } from "./server.js";
-import { loadHttpConfig } from "./http/config.js";
+import { loadHttpConfig, type HttpRuntimeConfig } from "./http/config.js";
 import { authorizeHttpRequest } from "./http/security.js";
 import { StderrTelemetry } from "./core/telemetry.js";
 
 const telemetry = new StderrTelemetry();
 
-function reject(
-  response: import("node:http").ServerResponse,
-  status: number,
-  message: string
-): void {
-  const body = `${message}\n`;
+function reject(response: ServerResponse, status: number, message: string): void {
+  const body = message + "\n";
   response.writeHead(status, {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
@@ -22,15 +18,16 @@ function reject(
   response.end(body);
 }
 
-let config;
-try {
-  config = loadHttpConfig();
-} catch (error) {
-  const message = error instanceof Error ? error.message : "Invalid HTTP configuration";
-  process.stderr.write(`OMEGA HTTP startup refused: ${message}\n`);
-  process.exitCode = 1;
-  throw error;
-}
+const config: HttpRuntimeConfig = (() => {
+  try {
+    return loadHttpConfig();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid HTTP configuration";
+    process.stderr.write("OMEGA HTTP startup refused: " + message + "\n");
+    process.exitCode = 1;
+    throw error;
+  }
+})();
 
 const mcpHandler = createMcpHandler(
   () => createOmegaMcpServer("streamable-http"),
@@ -69,7 +66,7 @@ const httpServer = createServer((request, response) => {
   const decision = authorizeHttpRequest(request.headers, config.security);
   if (!decision.allowed) {
     reject(response, decision.status, decision.status === 401 ? "Unauthorized" : "Forbidden");
-    telemetry.emit({ event: `http_auth_${decision.reason}`, outcome: "rejected" });
+    telemetry.emit({ event: "http_auth_" + decision.reason, outcome: "rejected" });
     return;
   }
 
@@ -103,7 +100,7 @@ httpServer.on("error", () => {
 
 httpServer.listen(config.port, config.host, () => {
   process.stderr.write(
-    `OMEGA MCP Streamable HTTP listening on ${config.host}:${config.port}/mcp\n`
+    "OMEGA MCP Streamable HTTP listening on " + config.host + ":" + config.port + "/mcp\n"
   );
 });
 
@@ -111,7 +108,7 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  process.stderr.write(`OMEGA MCP HTTP shutting down (${signal})\n`);
+  process.stderr.write("OMEGA MCP HTTP shutting down (" + signal + ")\n");
   await new Promise<void>(resolve => httpServer.close(() => resolve()));
   await mcpHandler.close();
 }
