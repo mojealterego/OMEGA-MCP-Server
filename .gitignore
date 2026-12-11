@@ -5,3 +5,8 @@ coverage/
 .env.*
 !.env.example
 *.log
+
+# Local OMEGA runtime state and credential digests
+.omega-state/
+*.lock
+*.tmp-*
