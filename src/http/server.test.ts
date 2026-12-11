@@ -7,13 +7,15 @@ import { parseClientCredentials } from "./clients.js";
 import { configureHttpServerLimits, createProtectedHttpServer } from "./server.js";
 
 const token = "omega-protected-http-test-token-32-characters";
+const tokenB = "omega-newdex-client-token-which-is-also-long-enough";
 const now = 1_800_000_000;
 const expiry = 4_102_444_000;
 
 function createFixture(
   maxConcurrentRequests = 2,
   maxRequestsPerMinute = 60,
-  handlerDelayMs = 0
+  handlerDelayMs = 0,
+  includeSecondClient = false
 ) {
   let handlerCalls = 0;
   let receivedAuth: unknown;
@@ -22,14 +24,25 @@ function createFixture(
     resolveHandlerStarted = resolve;
   });
   const telemetry = new MemoryTelemetry();
-  const credentials = parseClientCredentials(JSON.stringify([{
+  const credentialRows = [{
     clientId: "newgpt-edge",
     token,
     scopes: ["system.health", "runtime.read"],
     expiresAt: expiry,
     maxConcurrentRequests,
     maxRequestsPerMinute
-  }]), now);
+  }];
+  if (includeSecondClient) {
+    credentialRows.push({
+      clientId: "newdex-edge",
+      token: tokenB,
+      scopes: ["system.health"],
+      expiresAt: expiry,
+      maxConcurrentRequests,
+      maxRequestsPerMinute
+    });
+  }
+  const credentials = parseClientCredentials(JSON.stringify(credentialRows), now);
   const config: HttpRuntimeConfig = {
     host: "127.0.0.1",
     port: 0,
@@ -107,9 +120,10 @@ afterEach(async () => {
 async function startFixture(
   maxConcurrentRequests = 2,
   maxRequestsPerMinute = 60,
-  handlerDelayMs = 0
+  handlerDelayMs = 0,
+  includeSecondClient = false
 ) {
-  const fixture = createFixture(maxConcurrentRequests, maxRequestsPerMinute, handlerDelayMs);
+  const fixture = createFixture(maxConcurrentRequests, maxRequestsPerMinute, handlerDelayMs, includeSecondClient);
   fixtures.push(fixture);
   await new Promise<void>((resolve, reject) => {
     fixture.server.once("error", reject);
@@ -260,6 +274,21 @@ describe("protected HTTP server", () => {
     expect(denied.status).toBe(429);
     expect(fixture.getHandlerCalls()).toBe(0);
     resolveWork?.();
+  });
+
+  it("isolates rate and concurrency quotas between distinct client identities", async () => {
+    const fixture = await startFixture(1, 1, 0, true);
+    const first = await send(fixture.port, validHeaders);
+    const second = await send(fixture.port, {
+      ...validHeaders,
+      authorization: "Bearer " + tokenB
+    });
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(fixture.getReceivedAuth()).toMatchObject({
+      clientId: "newdex-edge",
+      scopes: ["system.health"]
+    });
   });
 
   it("applies a per-client token bucket rate limit", async () => {
