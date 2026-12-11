@@ -227,12 +227,11 @@ export class CredentialStore implements CredentialManagementPort {
 
     try {
       const handle = await open(lockPath, "wx", 0o600);
+      lockHandle = { nonce, path: lockPath, handle };
       await handle.writeFile(JSON.stringify({ pid: process.pid, nonce }), "utf8");
       await handle.sync();
-      lockHandle = { nonce, path: lockPath, handle };
 
-      const initial = validateCredentialSet(initialCredentials, nowEpochSeconds);
-      let credentials = initial;
+      let credentials: readonly ClientCredential[] = Object.freeze([]);
       let generation = 0;
       try {
         const fileStat = await lstat(absolutePath);
@@ -260,6 +259,7 @@ export class CredentialStore implements CredentialManagementPort {
         generation = parsed.generation;
       } catch (error) {
         if (isRecord(error) && error.code === "ENOENT") {
+          credentials = validateCredentialSet(initialCredentials, nowEpochSeconds);
           await CredentialStore.persistState(absolutePath, credentials, generation);
         } else {
           throw error;
@@ -400,24 +400,32 @@ export class CredentialStore implements CredentialManagementPort {
       generation,
       credentials
     }) + "\n";
-    const handle = await open(temporaryPath, "wx", 0o600);
+    let renamed = false;
     try {
-      await handle.writeFile(contents, "utf8");
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-
-    try {
-      await rename(temporaryPath, statePath);
-      const directoryHandle = await open(dirname(statePath), "r");
+      const handle = await open(temporaryPath, "wx", 0o600);
       try {
-        await directoryHandle.sync();
+        await handle.writeFile(contents, "utf8");
+        await handle.sync();
       } finally {
-        await directoryHandle.close();
+        await handle.close();
+      }
+
+      await rename(temporaryPath, statePath);
+      renamed = true;
+
+      try {
+        const directoryHandle = await open(dirname(statePath), "r");
+        try {
+          await directoryHandle.sync();
+        } finally {
+          await directoryHandle.close();
+        }
+      } catch {
+        // The atomic rename is already visible. A directory fsync can be unsupported
+        // on some filesystems; do not report failure after committing the new snapshot.
       }
     } catch (error) {
-      await unlink(temporaryPath).catch(() => undefined);
+      if (!renamed) await unlink(temporaryPath).catch(() => undefined);
       throw error;
     }
   }
