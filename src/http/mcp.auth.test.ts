@@ -44,7 +44,9 @@ async function startMcpServer(token: string): Promise<TestServer> {
     host: "127.0.0.1",
     port: 0,
     maxRequestBodyBytes: 16 * 1024,
-    security: {
+    credentialStorePath: ".test-state/unused.json",
+    bootstrapClientCredentialsJson: "",
+    security:
       clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
       allowedOrigins: new Set()
