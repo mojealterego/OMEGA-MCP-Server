@@ -500,6 +500,9 @@ export function createCredentialReplicationHttpHandler(
   store: CredentialStore
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   const maxBodyBytes = config.maxBodyBytes ?? MAX_REPLICATION_BODY_BYTES;
+  if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1024 || maxBodyBytes > MAX_REPLICATION_BODY_BYTES) {
+    throw new Error("Replication max body size must be from 1 KiB to 256 KiB");
+  }
   return async (request, response) => {
     try {
       if (request.method !== "POST") {
