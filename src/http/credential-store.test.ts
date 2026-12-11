@@ -244,6 +244,19 @@ describe("durable credential store", () => {
     await replica.close();
   });
 
+  it("rejects local bootstrap credentials on a replica store", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-bootstrap-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+
+    await expect(CredentialStore.open(initialCredentials(), statePath, {
+      role: "replica",
+      clusterId: "omega-test",
+      nodeId: "edge-test-01",
+      authorityNodeId: "vps-test-authority"
+    })).rejects.toThrow(/cannot use local bootstrap credentials/);
+  });
+
   it("rejects stale and conflicting authority snapshots on a replica", async () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-conflict-"));
     directories.push(directory);
