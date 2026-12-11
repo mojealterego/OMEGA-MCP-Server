@@ -9,7 +9,7 @@ function rawClient(overrides: Record<string, unknown> = {}) {
   return {
     clientId: "newgpt-edge",
     token: tokenA,
-    scopes: ["system.health", "runtime.read"],
+    scopes: ["mcp.invoke", "system.health", "runtime.read"],
     expiresAt: now + 3600,
     maxConcurrentRequests: 2,
     maxRequestsPerMinute: 60,
@@ -22,7 +22,7 @@ describe("HTTP client registry configuration", () => {
     const [client] = parseClientCredentials(JSON.stringify([rawClient()]), now);
     expect(client).toMatchObject({
       clientId: "newgpt-edge",
-      scopes: ["system.health", "runtime.read"],
+      scopes: ["mcp.invoke", "system.health", "runtime.read"],
       expiresAt: now + 3600,
       maxConcurrentRequests: 2,
       maxRequestsPerMinute: 60
