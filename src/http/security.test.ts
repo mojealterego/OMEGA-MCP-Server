@@ -69,6 +69,14 @@ describe("HTTP configuration", () => {
     })).toThrow(/Non-loopback HTTP bind/);
   });
 
+  it("supports IPv6 loopback without widening the Host allowlist", () => {
+    const config = loadHttpConfig({
+      OMEGA_HTTP_HOST: "::1",
+      OMEGA_HTTP_BEARER_TOKEN: token
+    });
+    expect(config.security.allowedHostnames.has("[::1]")).toBe(true);
+  });
+
   it("accepts a remote bind only with explicit TLS proxy and allowlists", () => {
     const config = loadHttpConfig({
       OMEGA_HTTP_HOST: "0.0.0.0",
