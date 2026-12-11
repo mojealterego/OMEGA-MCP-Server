@@ -96,7 +96,12 @@ describe("credential replication HTTP boundary", () => {
   it("accepts a signed authority snapshot and returns a signed acknowledgement", async () => {
     directory = await mkdtemp(join(tmpdir(), "omega-replication-http-"));
     const statePath = join(directory, "state", "clients.json");
-    store = await CredentialStore.open("", statePath, { role: "replica" });
+    store = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: identity.clusterId,
+      nodeId: identity.nodeId,
+      authorityNodeId: identity.authorityNodeId
+    });
 
     const credentials = authorityCredentials();
     const snapshot = createCredentialReplicationSnapshot({
@@ -188,7 +193,12 @@ describe("credential replication HTTP boundary", () => {
   it("rejects a tampered snapshot and an untrusted Host before applying", async () => {
     directory = await mkdtemp(join(tmpdir(), "omega-replication-reject-"));
     const statePath = join(directory, "state", "clients.json");
-    store = await CredentialStore.open("", statePath, { role: "replica" });
+    store = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: identity.clusterId,
+      nodeId: identity.nodeId,
+      authorityNodeId: identity.authorityNodeId
+    });
 
     const credentials = authorityCredentials();
     const snapshot = createCredentialReplicationSnapshot({
