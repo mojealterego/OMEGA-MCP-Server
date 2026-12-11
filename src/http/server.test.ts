@@ -17,6 +17,10 @@ function createFixture(
 ) {
   let handlerCalls = 0;
   let receivedAuth: unknown;
+  let resolveHandlerStarted: (() => void) | undefined;
+  const handlerStarted = new Promise<void>(resolve => {
+    resolveHandlerStarted = resolve;
+  });
   const telemetry = new MemoryTelemetry();
   const credentials = parseClientCredentials(JSON.stringify([{
     clientId: "newgpt-edge",
@@ -38,6 +42,7 @@ function createFixture(
   };
   const server = createProtectedHttpServer(config, (request, response) => {
     handlerCalls += 1;
+    resolveHandlerStarted?.();
     receivedAuth = request.auth;
     return new Promise<void>(resolve => {
       setTimeout(() => {
@@ -52,7 +57,8 @@ function createFixture(
     server,
     telemetry,
     getHandlerCalls: () => handlerCalls,
-    getReceivedAuth: () => receivedAuth
+    getReceivedAuth: () => receivedAuth,
+    waitForHandler: () => handlerStarted
   };
 }
 
@@ -119,7 +125,8 @@ async function startFixture(
 const validHeaders = {
   host: "127.0.0.1",
   authorization: "Bearer " + token,
-  origin: "https://console.example"
+  origin: "https://console.example",
+  "content-type": "application/json"
 };
 
 describe("protected HTTP server", () => {
@@ -172,12 +179,27 @@ describe("protected HTTP server", () => {
   it("rejects concurrent requests above the per-client limit", async () => {
     const fixture = await startFixture(1, 60, 120);
     const firstRequest = send(fixture.port, validHeaders);
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await fixture.waitForHandler();
     const secondResponse = await send(fixture.port, validHeaders);
     const firstResponse = await firstRequest;
     expect(secondResponse.status).toBe(429);
     expect(secondResponse.headers["retry-after"]).toBe("1");
     expect(firstResponse.status).toBe(200);
+    expect(fixture.getHandlerCalls()).toBe(1);
+  });
+
+  it("rejects non-JSON POST media types but accepts JSON parameters", async () => {
+    const fixture = await startFixture();
+    const wrongType = await send(fixture.port, {
+      ...validHeaders,
+      "content-type": "text/plain; a=application/json"
+    });
+    const jsonType = await send(fixture.port, {
+      ...validHeaders,
+      "content-type": "Application/Json; charset=utf-8"
+    });
+    expect(wrongType.status).toBe(415);
+    expect(jsonType.status).toBe(200);
     expect(fixture.getHandlerCalls()).toBe(1);
   });
 
