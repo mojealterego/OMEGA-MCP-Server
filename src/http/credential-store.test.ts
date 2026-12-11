@@ -1,4 +1,4 @@
-import { access, chmod, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -175,7 +175,7 @@ describe("durable credential store", () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-insecure-dir-"));
     directories.push(directory);
     const stateDirectory = join(directory, "state");
-    await import("node:fs/promises").then(module => module.mkdir(stateDirectory, { mode: 0o700 }));
+    await mkdir(stateDirectory, { mode: 0o700 });
     await chmod(stateDirectory, 0o755);
 
     await expect(CredentialStore.open(
