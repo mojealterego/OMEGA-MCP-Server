@@ -101,9 +101,6 @@ export function createProtectedHttpServer(
       released = true;
       lease.release();
     };
-    request.once("aborted", release);
-    response.once("close", release);
-
     try {
       void Promise.resolve(nodeHandler(authenticatedRequest, response))
         .catch(() => {
