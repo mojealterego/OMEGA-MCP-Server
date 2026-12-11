@@ -57,12 +57,6 @@ export interface CredentialManagementPort {
   revoke(clientId: string): Promise<RevokedCredential>;
 }
 
-interface PersistedState {
-  readonly version: number;
-  readonly generation: number;
-  readonly credentials: readonly ClientCredential[];
-}
-
 interface LockHandle {
   readonly nonce: string;
   readonly path: string;
@@ -84,10 +78,7 @@ function boundedInteger(value: unknown, min: number, max: number): value is numb
     value <= max;
 }
 
-function validateCredential(
-  value: unknown,
-  nowEpochSeconds: number
-): ClientCredential {
+function validateCredential(value: unknown): ClientCredential {
   if (!isRecord(value)) throw new Error("Persisted credential entry must be an object");
 
   const allowedKeys = new Set([
@@ -148,7 +139,7 @@ function validateCredentialSet(
   const ids = new Set<string>();
   const digests = new Set<string>();
   const credentials = values.map(value => {
-    const credential = validateCredential(value, nowEpochSeconds);
+    const credential = validateCredential(value);
     if (ids.has(credential.clientId)) throw new Error("Duplicate credential client ID");
     if (digests.has(credential.tokenDigest)) throw new Error("Duplicate credential token digest");
     ids.add(credential.clientId);
