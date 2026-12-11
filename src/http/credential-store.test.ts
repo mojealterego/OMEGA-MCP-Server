@@ -93,7 +93,7 @@ describe("durable credential store", () => {
     const issued = await store.issue({
       clientId: "newgpt-edge",
       scopes: ["system.health", "runtime.read"],
-      expiresAt: Math.floor(Date.now() / 1000) + 7200,
+      expiresInSeconds: 7200,
       maxConcurrentRequests: 3,
       maxRequestsPerMinute: 90
     });
