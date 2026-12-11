@@ -50,7 +50,9 @@ function createFixture(
     host: "127.0.0.1",
     port: 0,
     maxRequestBodyBytes: 8,
-    security: {
+    credentialStorePath: ".test-state/unused.json",
+    bootstrapClientCredentialsJson: "",
+    security:
       clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
       allowedOrigins: new Set(["https://console.example"])
@@ -256,7 +258,9 @@ describe("protected HTTP server", () => {
         host: "127.0.0.1",
         port: 0,
         maxRequestBodyBytes: 1024,
-        security: {
+        credentialStorePath: ".test-state/unused.json",
+        bootstrapClientCredentialsJson: "",
+        security:
           clients: parseClientCredentials(JSON.stringify([{
             clientId: "newgpt-edge",
             token,
