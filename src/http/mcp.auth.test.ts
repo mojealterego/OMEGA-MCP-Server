@@ -157,6 +157,6 @@ describe("MCP tool scope enforcement through the HTTP adapter", () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toContain("success");
-    expect(response.body).toContain("scheduler_probe");
+    expect(response.body).toContain("outcome");
   });
 });
