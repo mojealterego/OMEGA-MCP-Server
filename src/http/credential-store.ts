@@ -1,0 +1,435 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  unlink
+} from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import type { ClientCredential, OmegaHttpScope } from "./clients.js";
+
+const STATE_VERSION = 1;
+const MAX_CREDENTIALS = 64;
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
+const HEX_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
+const VALID_SCOPES = new Set<string>([
+  "system.health",
+  "runtime.read",
+  "runtime.probe",
+  "credentials.manage"
+]);
+
+export interface CredentialSummary {
+  readonly clientId: string;
+  readonly scopes: readonly OmegaHttpScope[];
+  readonly expiresAt: number;
+  readonly maxConcurrentRequests: number;
+  readonly maxRequestsPerMinute: number;
+}
+
+export interface IssueCredentialInput {
+  readonly clientId: string;
+  readonly scopes: readonly OmegaHttpScope[];
+  readonly expiresAt: number;
+  readonly maxConcurrentRequests: number;
+  readonly maxRequestsPerMinute: number;
+}
+
+export interface IssuedCredential {
+  readonly clientId: string;
+  readonly token: string;
+  readonly expiresAt: number;
+}
+
+export interface RevokedCredential {
+  readonly clientId: string;
+  readonly generation: number;
+}
+
+export interface CredentialManagementPort {
+  list(): readonly CredentialSummary[];
+  issue(input: IssueCredentialInput): Promise<IssuedCredential>;
+  rotate(clientId: string): Promise<IssuedCredential>;
+  revoke(clientId: string): Promise<RevokedCredential>;
+}
+
+interface PersistedState {
+  readonly version: number;
+  readonly generation: number;
+  readonly credentials: readonly ClientCredential[];
+}
+
+interface LockHandle {
+  readonly nonce: string;
+  readonly path: string;
+  readonly handle: Awaited<ReturnType<typeof open>>;
+}
+
+function sha256(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function boundedInteger(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= min &&
+    value <= max;
+}
+
+function validateCredential(
+  value: unknown,
+  nowEpochSeconds: number
+): ClientCredential {
+  if (!isRecord(value)) throw new Error("Persisted credential entry must be an object");
+
+  const allowedKeys = new Set([
+    "clientId",
+    "tokenDigest",
+    "scopes",
+    "expiresAt",
+    "maxConcurrentRequests",
+    "maxRequestsPerMinute"
+  ]);
+  if (Object.keys(value).some(key => !allowedKeys.has(key))) {
+    throw new Error("Persisted credential contains an unsupported field");
+  }
+
+  if (typeof value.clientId !== "string" || !CLIENT_ID_PATTERN.test(value.clientId)) {
+    throw new Error("Persisted credential has an invalid client ID");
+  }
+  if (typeof value.tokenDigest !== "string" || !HEX_DIGEST_PATTERN.test(value.tokenDigest)) {
+    throw new Error("Persisted credential has an invalid token digest");
+  }
+  if (
+    !Array.isArray(value.scopes) ||
+    value.scopes.length < 1 ||
+    value.scopes.length > VALID_SCOPES.size ||
+    value.scopes.some(scope => typeof scope !== "string" || !VALID_SCOPES.has(scope)) ||
+    new Set(value.scopes).size !== value.scopes.length
+  ) {
+    throw new Error("Persisted credential has invalid scopes");
+  }
+  if (!boundedInteger(value.expiresAt, 1, 4_102_444_800)) {
+    throw new Error("Persisted credential has an invalid expiry timestamp");
+  }
+  if (!boundedInteger(value.maxConcurrentRequests, 1, 64)) {
+    throw new Error("Persisted credential has an invalid concurrency limit");
+  }
+  if (!boundedInteger(value.maxRequestsPerMinute, 1, 6000)) {
+    throw new Error("Persisted credential has an invalid rate limit");
+  }
+
+  return Object.freeze({
+    clientId: value.clientId,
+    tokenDigest: value.tokenDigest,
+    scopes: Object.freeze([...value.scopes]) as readonly OmegaHttpScope[],
+    expiresAt: value.expiresAt,
+    maxConcurrentRequests: value.maxConcurrentRequests,
+    maxRequestsPerMinute: value.maxRequestsPerMinute
+  });
+}
+
+function validateCredentialSet(
+  values: readonly unknown[],
+  nowEpochSeconds: number
+): readonly ClientCredential[] {
+  if (values.length < 1 || values.length > MAX_CREDENTIALS) {
+    throw new Error("Credential registry must contain 1–64 entries");
+  }
+
+  const ids = new Set<string>();
+  const digests = new Set<string>();
+  const credentials = values.map(value => {
+    const credential = validateCredential(value, nowEpochSeconds);
+    if (ids.has(credential.clientId)) throw new Error("Duplicate credential client ID");
+    if (digests.has(credential.tokenDigest)) throw new Error("Duplicate credential token digest");
+    ids.add(credential.clientId);
+    digests.add(credential.tokenDigest);
+    return credential;
+  });
+
+  if (!credentials.some(credential =>
+    credential.expiresAt > nowEpochSeconds && credential.scopes.includes("credentials.manage")
+  )) {
+    throw new Error("At least one active credentials.manage client is required");
+  }
+
+  return Object.freeze(credentials);
+}
+
+function validateIssueInput(
+  input: IssueCredentialInput,
+  nowEpochSeconds: number
+): IssueCredentialInput {
+  if (!CLIENT_ID_PATTERN.test(input.clientId)) throw new Error("Invalid client ID");
+  if (
+    !Array.isArray(input.scopes) ||
+    input.scopes.length < 1 ||
+    input.scopes.length > VALID_SCOPES.size ||
+    input.scopes.some(scope => !VALID_SCOPES.has(scope)) ||
+    new Set(input.scopes).size !== input.scopes.length
+  ) {
+    throw new Error("Invalid credential scopes");
+  }
+  if (!boundedInteger(input.expiresAt, nowEpochSeconds + 300, nowEpochSeconds + 366 * 24 * 60 * 60)) {
+    throw new Error("Credential expiry must be between five minutes and 366 days from now");
+  }
+  if (!boundedInteger(input.maxConcurrentRequests, 1, 64)) {
+    throw new Error("Concurrency limit must be from 1 to 64");
+  }
+  if (!boundedInteger(input.maxRequestsPerMinute, 1, 6000)) {
+    throw new Error("Rate limit must be from 1 to 6000");
+  }
+  return input;
+}
+
+export class CredentialStore implements CredentialManagementPort {
+  private credentials: readonly ClientCredential[];
+  private generation: number;
+  private mutationQueue: Promise<void> = Promise.resolve();
+  private closed = false;
+
+  private constructor(
+    private readonly statePath: string,
+    private readonly lock: LockHandle,
+    initialCredentials: readonly ClientCredential[],
+    generation: number
+  ) {
+    this.credentials = initialCredentials;
+    this.generation = generation;
+  }
+
+  static async open(
+    initialCredentials: readonly ClientCredential[],
+    statePath: string,
+    nowEpochSeconds = Math.floor(Date.now() / 1000)
+  ): Promise<CredentialStore> {
+    const absolutePath = resolve(statePath);
+    const directory = dirname(absolutePath);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const directoryStat = await lstat(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
+      throw new Error("Credential state directory must be a real directory");
+    }
+    await chmod(directory, 0o700);
+
+    const lockPath = absolutePath + ".lock";
+    const nonce = randomUUID();
+    let lockHandle: LockHandle | undefined;
+
+    try {
+      const handle = await open(lockPath, "wx", 0o600);
+      await handle.writeFile(JSON.stringify({ pid: process.pid, nonce }), "utf8");
+      await handle.sync();
+      lockHandle = { nonce, path: lockPath, handle };
+
+      const initial = validateCredentialSet(initialCredentials, nowEpochSeconds);
+      let credentials = initial;
+      let generation = 0;
+      try {
+        const fileStat = await lstat(absolutePath);
+        if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+          throw new Error("Credential state path must be a regular file, not a symlink");
+        }
+        if ((fileStat.mode & 0o077) !== 0) {
+          throw new Error("Credential state file permissions must not grant group or other access");
+        }
+        const raw = await readFile(absolutePath, "utf8");
+        if (Buffer.byteLength(raw, "utf8") > 256 * 1024) {
+          throw new Error("Credential state file exceeds 256 KiB");
+        }
+        const parsed: unknown = JSON.parse(raw);
+        if (
+          !isRecord(parsed) ||
+          Object.keys(parsed).some(key => !["version", "generation", "credentials"].includes(key)) ||
+          parsed.version !== STATE_VERSION ||
+          !boundedInteger(parsed.generation, 0, Number.MAX_SAFE_INTEGER) ||
+          !Array.isArray(parsed.credentials)
+        ) {
+          throw new Error("Credential state file has an invalid schema");
+        }
+        credentials = validateCredentialSet(parsed.credentials, nowEpochSeconds);
+        generation = parsed.generation;
+      } catch (error) {
+        if (isRecord(error) && error.code === "ENOENT") {
+          await CredentialStore.persistState(absolutePath, credentials, generation);
+        } else {
+          throw error;
+        }
+      }
+
+      return new CredentialStore(absolutePath, lockHandle, credentials, generation);
+    } catch (error) {
+      if (lockHandle !== undefined) {
+        await lockHandle.handle.close().catch(() => undefined);
+        await CredentialStore.releaseLock(lockHandle).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  getCredentials(): readonly ClientCredential[] {
+    return this.credentials;
+  }
+
+  getGeneration(): number {
+    return this.generation;
+  }
+
+  list(): readonly CredentialSummary[] {
+    return Object.freeze(this.credentials.map(credential => Object.freeze({
+      clientId: credential.clientId,
+      scopes: credential.scopes,
+      expiresAt: credential.expiresAt,
+      maxConcurrentRequests: credential.maxConcurrentRequests,
+      maxRequestsPerMinute: credential.maxRequestsPerMinute
+    })));
+  }
+
+  issue(input: IssueCredentialInput): Promise<IssuedCredential> {
+    return this.enqueue(async () => {
+      this.ensureOpen();
+      const now = Math.floor(Date.now() / 1000);
+      validateIssueInput(input, now);
+      if (this.credentials.some(credential => credential.clientId === input.clientId)) {
+        throw new Error("Client ID already exists");
+      }
+      if (this.credentials.length >= MAX_CREDENTIALS) {
+        throw new Error("Credential registry is full");
+      }
+
+      const token = randomBytes(48).toString("base64url");
+      const credential: ClientCredential = Object.freeze({
+        clientId: input.clientId,
+        tokenDigest: sha256(token),
+        scopes: Object.freeze([...input.scopes]),
+        expiresAt: input.expiresAt,
+        maxConcurrentRequests: input.maxConcurrentRequests,
+        maxRequestsPerMinute: input.maxRequestsPerMinute
+      });
+      const next = Object.freeze([...this.credentials, credential]);
+      await this.commit(next);
+      return Object.freeze({ clientId: input.clientId, token, expiresAt: input.expiresAt });
+    });
+  }
+
+  rotate(clientId: string): Promise<IssuedCredential> {
+    return this.enqueue(async () => {
+      this.ensureOpen();
+      const now = Math.floor(Date.now() / 1000);
+      const current = this.credentials.find(credential => credential.clientId === clientId);
+      if (current === undefined || current.expiresAt <= now) {
+        throw new Error("Active credential not found");
+      }
+
+      const token = randomBytes(48).toString("base64url");
+      const replacement: ClientCredential = Object.freeze({
+        ...current,
+        tokenDigest: sha256(token)
+      });
+      const next = Object.freeze(this.credentials.map(credential =>
+        credential.clientId === clientId ? replacement : credential
+      ));
+      await this.commit(next);
+      return Object.freeze({ clientId, token, expiresAt: replacement.expiresAt });
+    });
+  }
+
+  revoke(clientId: string): Promise<RevokedCredential> {
+    return this.enqueue(async () => {
+      this.ensureOpen();
+      const existing = this.credentials.find(credential => credential.clientId === clientId);
+      if (existing === undefined) throw new Error("Credential not found");
+
+      const next = Object.freeze(this.credentials.filter(credential => credential.clientId !== clientId));
+      const now = Math.floor(Date.now() / 1000);
+      const activeManagers = next.filter(credential =>
+        credential.expiresAt > now && credential.scopes.includes("credentials.manage")
+      );
+      if (activeManagers.length === 0) {
+        throw new Error("Cannot revoke the last active credentials.manage client");
+      }
+
+      await this.commit(next);
+      return Object.freeze({ clientId, generation: this.generation });
+    });
+  }
+
+  close(): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.closed) return;
+      this.closed = true;
+      await this.lock.handle.close();
+      await CredentialStore.releaseLock(this.lock);
+    });
+  }
+
+  private ensureOpen(): void {
+    if (this.closed) throw new Error("Credential store is closed");
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.mutationQueue.then(operation);
+    this.mutationQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private async commit(credentials: readonly ClientCredential[]): Promise<void> {
+    const nextGeneration = this.generation + 1;
+    await CredentialStore.persistState(this.statePath, credentials, nextGeneration);
+    this.credentials = credentials;
+    this.generation = nextGeneration;
+  }
+
+  private static async persistState(
+    statePath: string,
+    credentials: readonly ClientCredential[],
+    generation: number
+  ): Promise<void> {
+    const temporaryPath = statePath + ".tmp-" + randomUUID();
+    const contents = JSON.stringify({
+      version: STATE_VERSION,
+      generation,
+      credentials
+    }) + "\n";
+    const handle = await open(temporaryPath, "wx", 0o600);
+    try {
+      await handle.writeFile(contents, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+
+    try {
+      await rename(temporaryPath, statePath);
+      const directoryHandle = await open(dirname(statePath), "r");
+      try {
+        await directoryHandle.sync();
+      } finally {
+        await directoryHandle.close();
+      }
+    } catch (error) {
+      await unlink(temporaryPath).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private static async releaseLock(lock: LockHandle): Promise<void> {
+    let current: string | undefined;
+    try {
+      current = await readFile(lock.path, "utf8");
+    } catch {
+      return;
+    }
+    if (current.includes(lock.nonce)) {
+      await unlink(lock.path).catch(() => undefined);
+    }
+  }
+}
