@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { isJsonContentType } from "@modelcontextprotocol/server";
 import type { HttpRuntimeConfig } from "./config.js";
 import { authorizeHttpRequest, type AuthenticatedClient } from "./security.js";
 import { ClientRequestLimiter } from "./limiter.js";
@@ -51,6 +52,15 @@ export function createProtectedHttpServer(
 
     if (pathname !== "/mcp") {
       reject(response, 404, "Not found");
+      return;
+    }
+
+    if (
+      request.method?.toUpperCase() === "POST" &&
+      !isJsonContentType(request.headers["content-type"])
+    ) {
+      reject(response, 415, "Content-Type must be application/json");
+      telemetry.emit({ event: "http_content_type_rejected", outcome: "rejected" });
       return;
     }
 
