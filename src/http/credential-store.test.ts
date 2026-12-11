@@ -32,8 +32,10 @@ function initialCredentials() {
 }
 
 const directories: string[] = [];
+const openStores: CredentialStore[] = [];
 
 afterEach(async () => {
+  await Promise.all(openStores.splice(0).map(store => store.close().catch(() => undefined)));
   await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
 
@@ -42,6 +44,7 @@ async function createStore() {
   directories.push(directory);
   const statePath = join(directory, "state", "clients.json");
   const store = await CredentialStore.open(initialCredentials(), statePath);
+  openStores.push(store);
   return { store, statePath };
 }
 
@@ -164,11 +167,30 @@ describe("durable credential store", () => {
 
     await expect(CredentialStore.open("", statePath)).rejects.toThrow(/OMEGA_HTTP_CLIENTS_JSON/);
     const first = await CredentialStore.open(initialCredentials(), statePath);
+    openStores.push(first);
     await first.close();
 
     const reopenedWithoutBootstrap = await CredentialStore.open("", statePath);
+    openStores.push(reopenedWithoutBootstrap);
     expect(authorize(reopenedWithoutBootstrap, adminToken)).toBe(true);
     await reopenedWithoutBootstrap.close();
+  });
+
+  it("requires an active credentials.manage bootstrap identity", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-no-admin-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const noAdmin = parseClientCredentials(JSON.stringify([{
+      clientId: "read-only",
+      token: clientToken,
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    }]));
+
+    await expect(CredentialStore.open(noAdmin, statePath)).rejects.toThrow(/credentials.manage/);
+    await expect(access(statePath + ".lock")).rejects.toThrow();
   });
 
   it("refuses a credential store directory with group or other permissions", async () => {
