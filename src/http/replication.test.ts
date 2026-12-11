@@ -163,7 +163,6 @@ describe("credential replication protocol", () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(9000));
-        controller.close();
       },
       cancel() {
         cancelled = true;
