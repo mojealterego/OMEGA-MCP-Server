@@ -210,6 +210,93 @@ describe("durable credential store", () => {
     await store.close();
   });
 
+  it("starts replicas without local bootstrap credentials and applies authority snapshots", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const replica = await CredentialStore.open("", statePath, { role: "replica" });
+    openStores.push(replica);
+
+    expect(replica.getRole()).toBe("replica");
+    expect(() => replica.getCredentialsForAuthentication()).toThrow(/lease is absent or expired/);
+    expect(() => replica.issue({
+      clientId: "local-write",
+      scopes: ["system.health"],
+      expiresInSeconds: 1800,
+      maxConcurrentRequests: 1,
+      maxRequestsPerMinute: 60
+    })).toThrow(/disabled on replica/);
+
+    const credentials = initialCredentials();
+    const leaseExpiresAt = Math.floor(Date.now() / 1000) + 60;
+    const applied = await replica.applyReplicatedSnapshot(credentials, 0, leaseExpiresAt);
+    expect(applied).toBe("applied");
+    expect(replica.getCredentialsForAuthentication()).toHaveLength(2);
+
+    const refreshed = await replica.applyReplicatedSnapshot(credentials, 0, leaseExpiresAt + 1);
+    expect(refreshed).toBe("unchanged");
+    expect(replica.getGeneration()).toBe(0);
+    await replica.close();
+  });
+
+  it("rejects stale and conflicting authority snapshots on a replica", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-conflict-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const replica = await CredentialStore.open("", statePath, { role: "replica" });
+    openStores.push(replica);
+
+    const now = Math.floor(Date.now() / 1000);
+    const credentials = initialCredentials();
+    await replica.applyReplicatedSnapshot(credentials, 0, now + 60);
+    await replica.applyReplicatedSnapshot(credentials, 1, now + 60);
+
+    await expect(replica.applyReplicatedSnapshot(credentials, 0, now + 60))
+      .rejects.toThrow(/Stale credential replication generation/);
+
+    const conflicting = parseClientCredentials(JSON.stringify([
+      {
+        clientId: "bootstrap-admin",
+        token: "omega-bootstrap-admin-replacement-token-over-32-chars",
+        scopes: ["system.health", "runtime.read", "credentials.manage"],
+        expiresAt: expiry,
+        maxConcurrentRequests: 4,
+        maxRequestsPerMinute: 60
+      },
+      {
+        clientId: "read-only",
+        token: clientToken,
+        scopes: ["system.health", "runtime.read"],
+        expiresAt: expiry,
+        maxConcurrentRequests: 2,
+        maxRequestsPerMinute: 30
+      }
+    ]));
+    await expect(replica.applyReplicatedSnapshot(conflicting, 1, now + 60))
+      .rejects.toThrow(/generation conflict/);
+    expect(replica.getGeneration()).toBe(1);
+    await replica.close();
+  });
+
+  it("fails closed when a replica lease expires and persists the expiry across restart", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-replica-lease-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const replica = await CredentialStore.open("", statePath, { role: "replica" });
+    openStores.push(replica);
+
+    const now = Math.floor(Date.now() / 1000);
+    await replica.applyReplicatedSnapshot(initialCredentials(), 0, now + 15);
+    expect(replica.getCredentialsForAuthentication(now + 14)).toHaveLength(2);
+    expect(() => replica.getCredentialsForAuthentication(now + 15)).toThrow(/lease is absent or expired/);
+    await replica.close();
+
+    const reopened = await CredentialStore.open("", statePath, { role: "replica" });
+    openStores.push(reopened);
+    expect(() => reopened.getCredentialsForAuthentication(now + 15)).toThrow(/lease is absent or expired/);
+    await reopened.close();
+  });
+
   it("migrates legacy v1 credentials to the baseline mcp.invoke scope atomically", async () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-credential-scope-migration-"));
     directories.push(directory);
