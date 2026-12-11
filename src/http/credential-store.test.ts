@@ -1,0 +1,144 @@
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseClientCredentials } from "./clients.js";
+import { CredentialStore } from "./credential-store.js";
+import { authorizeHttpRequest } from "./security.js";
+
+const adminToken = "omega-bootstrap-admin-test-token-at-least-32-chars";
+const clientToken = "omega-bootstrap-read-only-token-at-least-32-chars";
+const expiry = Math.floor(Date.now() / 1000) + 3600;
+
+function initialCredentials() {
+  return parseClientCredentials(JSON.stringify([
+    {
+      clientId: "bootstrap-admin",
+      token: adminToken,
+      scopes: ["system.health", "runtime.read", "credentials.manage"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 4,
+      maxRequestsPerMinute: 60
+    },
+    {
+      clientId: "read-only",
+      token: clientToken,
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: expiry,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 30
+    }
+  ]));
+}
+
+const directories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })));
+});
+
+async function createStore() {
+  const directory = await mkdtemp(join(tmpdir(), "omega-credential-store-"));
+  directories.push(directory);
+  const statePath = join(directory, "state", "clients.json");
+  const store = await CredentialStore.open(initialCredentials(), statePath);
+  return { store, statePath };
+}
+
+function authorize(store: CredentialStore, token: string): boolean {
+  const result = authorizeHttpRequest({
+    host: "localhost",
+    authorization: "Bearer " + token
+  }, {
+    clients: store.getCredentials(),
+    allowedHostnames: new Set(["localhost"]),
+    allowedOrigins: new Set()
+  });
+  return result.allowed;
+}
+
+describe("durable credential store", () => {
+  it("persists only token digests and can reopen after restart", async () => {
+    const { store, statePath } = await createStore();
+    expect(authorize(store, adminToken)).toBe(true);
+    await store.close();
+
+    const persisted = await readFile(statePath, "utf8");
+    expect(persisted).not.toContain(adminToken);
+    expect(persisted).not.toContain(clientToken);
+    expect(persisted).toContain("tokenDigest");
+
+    const reopened = await CredentialStore.open(initialCredentials(), statePath);
+    expect(authorize(reopened, adminToken)).toBe(true);
+    await reopened.close();
+  });
+
+  it("rotates the bearer token atomically and invalidates the previous token", async () => {
+    const { store } = await createStore();
+    const rotated = await store.rotate("read-only");
+
+    expect(rotated.token).not.toBe(clientToken);
+    expect(authorize(store, clientToken)).toBe(false);
+    expect(authorize(store, rotated.token)).toBe(true);
+    await store.close();
+  });
+
+  it("issues a scoped client and returns its token only from the issue result", async () => {
+    const { store, statePath } = await createStore();
+    const issued = await store.issue({
+      clientId: "newgpt-edge",
+      scopes: ["system.health", "runtime.read"],
+      expiresAt: Math.floor(Date.now() / 1000) + 7200,
+      maxConcurrentRequests: 3,
+      maxRequestsPerMinute: 90
+    });
+
+    expect(authorize(store, issued.token)).toBe(true);
+    expect(store.list().some(item => item.clientId === "newgpt-edge")).toBe(true);
+    const persisted = await readFile(statePath, "utf8");
+    expect(persisted).not.toContain(issued.token);
+    await store.close();
+  });
+
+  it("revokes a client and prevents revoking the last active manager", async () => {
+    const { store } = await createStore();
+    await store.revoke("read-only");
+    expect(authorize(store, clientToken)).toBe(false);
+    await expect(store.revoke("bootstrap-admin")).rejects.toThrow(/last active/);
+    await store.close();
+  });
+
+  it("serializes concurrent issue operations and prevents duplicate IDs", async () => {
+    const { store } = await createStore();
+    const input = {
+      clientId: "parallel-client",
+      scopes: ["system.health"] as const,
+      expiresAt: Math.floor(Date.now() / 1000) + 7200,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    };
+
+    const results = await Promise.allSettled([
+      store.issue(input),
+      store.issue(input)
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+    expect(store.list().filter(item => item.clientId === "parallel-client")).toHaveLength(1);
+    await store.close();
+  });
+
+  it("rejects a second writer using the same state file", async () => {
+    const { store, statePath } = await createStore();
+    await expect(CredentialStore.open(initialCredentials(), statePath)).rejects.toThrow();
+    await store.close();
+  });
+
+  it("does not return token digests or plaintext tokens from list", async () => {
+    const { store } = await createStore();
+    const listed = JSON.stringify(store.list());
+    expect(listed).not.toContain(adminToken);
+    expect(listed).not.toContain("tokenDigest");
+    await store.close();
+  });
+});
