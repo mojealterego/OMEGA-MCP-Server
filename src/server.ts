@@ -6,6 +6,7 @@ import { ReadThroughCache } from "./core/cache.js";
 import { AdapterRegistry } from "./adapters/registry.js";
 import { StderrTelemetry } from "./core/telemetry.js";
 import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
+import { runtimeMetrics } from "./core/metrics.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -54,7 +55,8 @@ export function createOmegaMcpServer(
   }, async () => ({
     content: [{ type: "text", text: JSON.stringify({
       scheduler: scheduler.stats,
-      cache: { entries: cache.size, maxEntries: config.cacheMaxEntries }
+      cache: { entries: cache.size, maxEntries: config.cacheMaxEntries },
+      http: runtimeMetrics.snapshot()
     }) }]
   }));
 
