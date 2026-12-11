@@ -90,7 +90,7 @@ export function parseClientCredentials(
       throw new Error("OMEGA HTTP client contains an unknown or duplicate scope");
     }
     if (!boundedInteger(expiresAt, 1, 4_102_444_800)) {
-      throw new Error("Every OMEGA HTTP client requires a future Unix expiresAt timestamp");
+      throw new Error("Every OMEGA HTTP client requires a valid Unix expiresAt timestamp");
     }
     if (!boundedInteger(maxConcurrentRequests, 1, 64)) {
       throw new Error("maxConcurrentRequests must be an integer from 1 to 64");
