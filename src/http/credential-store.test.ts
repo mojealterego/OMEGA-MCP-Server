@@ -113,6 +113,30 @@ describe("durable credential store", () => {
     await store.close();
   });
 
+  it("increments the durable generation only after committed mutations", async () => {
+    const { store } = await createStore();
+    expect(store.getGeneration()).toBe(0);
+
+    const issued = await store.issue({
+      clientId: "generation-client",
+      scopes: ["system.health"],
+      expiresInSeconds: 1800,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    });
+    expect(store.getGeneration()).toBe(1);
+
+    await store.rotate(issued.clientId);
+    expect(store.getGeneration()).toBe(2);
+
+    await store.revoke(issued.clientId);
+    expect(store.getGeneration()).toBe(3);
+
+    await expect(store.revoke("missing-client")).rejects.toThrow(/not found/i);
+    expect(store.getGeneration()).toBe(3);
+    await store.close();
+  });
+
   it("serializes concurrent issue operations and prevents duplicate IDs", async () => {
     const { store } = await createStore();
     const input = {
