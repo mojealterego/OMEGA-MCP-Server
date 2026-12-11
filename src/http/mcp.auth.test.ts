@@ -137,6 +137,9 @@ describe("MCP tool scope enforcement through the HTTP adapter", () => {
     const serialized = JSON.stringify(result);
     expect(serialized).toContain("scheduler");
     expect(serialized).toContain("cache");
+    expect(serialized).toContain("totalRequests");
+    expect(serialized).toContain("p95");
+    expect(serialized).toContain("p99");
   });
 
   it("denies runtime.probe to read-only identity before tool execution", async () => {
