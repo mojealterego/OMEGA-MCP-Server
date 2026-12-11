@@ -53,10 +53,20 @@ describe("HTTP client registry configuration", () => {
     ]), now)).toThrow(/IDs must be unique/);
   });
 
-  it("rejects expired credentials and unknown scopes", () => {
+  it("allows stale entries only when at least one active client remains", () => {
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ expiresAt: now }),
+      rawClient({ clientId: "newdex", token: tokenB })
+    ]), now)).not.toThrow();
     expect(() => parseClientCredentials(JSON.stringify([
       rawClient({ expiresAt: now })
-    ]), now)).toThrow(/future Unix/);
+    ]), now)).toThrow(/at least one active client/);
+  });
+
+  it("rejects unknown scopes and invalid expiry values", () => {
+    expect(() => parseClientCredentials(JSON.stringify([
+      rawClient({ expiresAt: 0 })
+    ]), now)).toThrow(/Unix expiresAt/);
     expect(() => parseClientCredentials(JSON.stringify([
       rawClient({ scopes: ["admin.*"] })
     ]), now)).toThrow(/unknown or duplicate scope/);
