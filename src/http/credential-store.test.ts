@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -62,13 +62,18 @@ describe("durable credential store", () => {
     const { store, statePath } = await createStore();
     expect(authorize(store, adminToken)).toBe(true);
     await store.close();
+    await expect(access(statePath + ".lock")).rejects.toThrow();
 
     const persisted = await readFile(statePath, "utf8");
+    const fileStat = await stat(statePath);
+    const directoryStat = await stat(join(statePath, ".."));
+    expect(fileStat.mode & 0o077).toBe(0);
+    expect(directoryStat.mode & 0o077).toBe(0);
     expect(persisted).not.toContain(adminToken);
     expect(persisted).not.toContain(clientToken);
     expect(persisted).toContain("tokenDigest");
 
-    const reopened = await CredentialStore.open([], statePath);
+    const reopened = await CredentialStore.open("not valid json and intentionally stale", statePath);
     expect(authorize(reopened, adminToken)).toBe(true);
     await reopened.close();
   });
