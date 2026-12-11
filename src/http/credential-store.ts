@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
-  chmod,
   lstat,
   mkdir,
   open,
@@ -428,7 +427,17 @@ export class CredentialStore implements CredentialManagementPort {
     } catch {
       return;
     }
-    if (current.includes(lock.nonce)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(current) as unknown;
+    } catch {
+      return;
+    }
+    if (
+      isRecord(parsed) &&
+      parsed.pid === process.pid &&
+      parsed.nonce === lock.nonce
+    ) {
       await unlink(lock.path).catch(() => undefined);
     }
   }
