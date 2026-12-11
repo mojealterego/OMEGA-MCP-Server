@@ -194,11 +194,17 @@ describe("protected HTTP server", () => {
       ...validHeaders,
       "content-type": "text/plain; a=application/json"
     });
+    const missingType = await send(fixture.port, {
+      host: validHeaders.host,
+      authorization: validHeaders.authorization,
+      origin: validHeaders.origin
+    });
     const jsonType = await send(fixture.port, {
       ...validHeaders,
       "content-type": "Application/Json; charset=utf-8"
     });
     expect(wrongType.status).toBe(415);
+    expect(missingType.status).toBe(415);
     expect(jsonType.status).toBe(200);
     expect(fixture.getHandlerCalls()).toBe(1);
   });
