@@ -128,6 +128,20 @@ describe("durable credential store", () => {
     await store.close();
   });
 
+  it("requires bootstrap JSON only when the durable state file does not exist", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-bootstrap-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+
+    await expect(CredentialStore.open("", statePath)).rejects.toThrow(/OMEGA_HTTP_CLIENTS_JSON/);
+    const first = await CredentialStore.open(initialCredentials(), statePath);
+    await first.close();
+
+    const reopenedWithoutBootstrap = await CredentialStore.open("", statePath);
+    expect(authorize(reopenedWithoutBootstrap, adminToken)).toBe(true);
+    await reopenedWithoutBootstrap.close();
+  });
+
   it("rejects a second writer using the same state file", async () => {
     const { store, statePath } = await createStore();
     await expect(CredentialStore.open(initialCredentials(), statePath)).rejects.toThrow();
