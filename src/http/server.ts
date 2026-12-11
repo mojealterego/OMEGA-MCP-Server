@@ -45,6 +45,7 @@ export function createProtectedHttpServer(
   credentialSource: () => readonly ClientCredential[] = () => config.security.clients,
   replicationHandler?: NodeCredentialReplicationHandler
 ): Server {
+  let replicationInFlight = 0;
   return createServer((request, response) => {
     const finishMetric = metrics.begin();
     let metricFinished = false;
@@ -92,6 +93,10 @@ export function createProtectedHttpServer(
     }
 
     if (pathname === "/internal/credentials/replicate") {
+      if (requestTarget !== "/internal/credentials/replicate") {
+        reject(response, 400, "Invalid replication request target");
+        return;
+      }
       if (replicationHandler === undefined) {
         reject(response, 404, "Not found");
         return;
@@ -112,6 +117,10 @@ export function createProtectedHttpServer(
         reject(response, 415, "Content-Type must be application/json");
         return;
       }
+      if (replicationInFlight >= 8) {
+        reject(response, 429, "Replication concurrency limit exceeded", 1);
+        return;
+      }
       const replicationLength = request.headers["content-length"];
       if (replicationLength !== undefined) {
         if (!/^[0-9]+$/.test(replicationLength)) {
@@ -124,6 +133,7 @@ export function createProtectedHttpServer(
         }
       }
 
+      replicationInFlight += 1;
       dispatched = true;
       void Promise.resolve(replicationHandler(request, response))
         .catch(() => {
@@ -132,6 +142,7 @@ export function createProtectedHttpServer(
           else response.destroy();
         })
         .finally(() => {
+          replicationInFlight = Math.max(0, replicationInFlight - 1);
           handlerSettled = true;
           tryCompleteMetric();
         });
