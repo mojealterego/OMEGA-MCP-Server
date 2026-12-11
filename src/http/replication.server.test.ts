@@ -11,9 +11,9 @@ import type { HttpRuntimeConfig } from "./config.js";
 import { parseClientCredentials } from "./clients.js";
 import { CredentialStore } from "./credential-store.js";
 import {
-  createCredentialReplicationAck,
   createCredentialReplicationHttpHandler,
   createCredentialReplicationSnapshot,
+  verifyCredentialReplicationAck,
   type CredentialReplicationIdentity
 } from "./replication.js";
 import { configureHttpServerLimits, createProtectedHttpServer } from "./server.js";
@@ -172,8 +172,17 @@ describe("credential replication HTTP boundary", () => {
     expect(store.getGeneration()).toBe(0);
     expect(store.getCredentialsForAuthentication()).toHaveLength(2);
     const ack = JSON.parse(response.body) as unknown;
-    expect(createCredentialReplicationAck).toBeDefined();
-    expect((ack as { status?: string }).status).toBe("applied");
+    const verifiedAck = verifyCredentialReplicationAck(
+      ack,
+      {
+        nodeId: identity.nodeId,
+        url: "https://edge.example/internal/credentials/replicate",
+        secret: authoritySecret
+      },
+      identity,
+      0
+    );
+    expect(verifiedAck.status).toBe("applied");
   });
 
   it("rejects a tampered snapshot and an untrusted Host before applying", async () => {
