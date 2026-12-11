@@ -147,6 +147,7 @@ export function createProtectedHttpServer(
           }
         })
         .catch(() => {
+          responseOutcome = "error";
           telemetry.emit({ event: "http_dispatch_error", outcome: "error" });
           if (!response.headersSent) {
             reject(response, 500, "Internal server error");
@@ -160,6 +161,7 @@ export function createProtectedHttpServer(
           tryCompleteMetric();
         });
     } catch {
+      responseOutcome = "error";
       telemetry.emit({ event: "http_dispatch_error", outcome: "error" });
       handlerSettled = true;
       release();
