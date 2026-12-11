@@ -1,7 +1,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { ClientCredential } from "./clients.js";
+
+export interface AuthenticatedClient {
+  readonly token: string;
+  readonly clientId: string;
+  readonly scopes: string[];
+  readonly expiresAt: number;
+}
 
 export interface HttpSecurityPolicy {
-  readonly bearerToken: string;
+  readonly clients: readonly ClientCredential[];
   readonly allowedHostnames: ReadonlySet<string>;
   readonly allowedOrigins: ReadonlySet<string>;
 }
@@ -13,7 +21,7 @@ export interface HttpHeaders {
 }
 
 export type HttpAccessDecision =
-  | { readonly allowed: true }
+  | { readonly allowed: true; readonly authInfo: AuthenticatedClient }
   | { readonly allowed: false; readonly status: 401 | 403; readonly reason: "host" | "origin" | "authorization" };
 
 function singleHeader(value: string | readonly string[] | undefined): string | undefined {
@@ -71,15 +79,18 @@ function normalizedOrigin(origin: string): string | undefined {
   }
 }
 
-function tokenMatches(candidate: string, expected: string): boolean {
-  const candidateDigest = createHash("sha256").update(candidate, "utf8").digest();
-  const expectedDigest = createHash("sha256").update(expected, "utf8").digest();
-  return timingSafeEqual(candidateDigest, expectedDigest);
+function tokenDigest(token: string): Buffer {
+  return createHash("sha256").update(token, "utf8").digest();
+}
+
+function digestMatches(candidate: string, credential: ClientCredential): boolean {
+  return timingSafeEqual(tokenDigest(candidate), Buffer.from(credential.tokenDigest, "hex"));
 }
 
 export function authorizeHttpRequest(
   headers: HttpHeaders,
-  policy: HttpSecurityPolicy
+  policy: HttpSecurityPolicy,
+  nowEpochSeconds = Math.floor(Date.now() / 1000)
 ): HttpAccessDecision {
   const rawHost = singleHeader(headers.host);
   const hostname = rawHost === undefined ? undefined : hostnameFromAuthority(rawHost);
@@ -103,16 +114,31 @@ export function authorizeHttpRequest(
     ? null
     : /^Bearer ([A-Za-z0-9._~+/-]+=*)$/.exec(authorization);
   const candidate = match?.[1] ?? "";
-  if (
-    match === null ||
-    candidate.length < 32 ||
-    candidate.length > 4096 ||
-    !tokenMatches(candidate, policy.bearerToken)
-  ) {
+  if (match === null || candidate.length < 32 || candidate.length > 4096) {
     return { allowed: false, status: 401, reason: "authorization" };
   }
 
-  return { allowed: true };
+  let authenticated: ClientCredential | undefined;
+  for (const client of policy.clients) {
+    const matched = digestMatches(candidate, client);
+    if (matched && client.expiresAt > nowEpochSeconds) {
+      authenticated = client;
+    }
+  }
+
+  if (authenticated === undefined) {
+    return { allowed: false, status: 401, reason: "authorization" };
+  }
+
+  return {
+    allowed: true,
+    authInfo: {
+      token: candidate,
+      clientId: authenticated.clientId,
+      scopes: [...authenticated.scopes],
+      expiresAt: authenticated.expiresAt
+    }
+  };
 }
 
 export function normalizeConfiguredHostname(value: string): string {
