@@ -138,6 +138,15 @@ export function authorizeHttpRequest(
   };
 }
 
+export function isAllowedHostnameHeader(
+  value: string | readonly string[] | undefined,
+  allowedHostnames: ReadonlySet<string>
+): boolean {
+  if (typeof value !== "string") return false;
+  const hostname = hostnameFromAuthority(value);
+  return hostname !== undefined && allowedHostnames.has(hostname);
+}
+
 export function normalizeConfiguredHostname(value: string): string {
   const authority = value.includes(":") && !value.startsWith("[")
     ? "[" + value + "]"
