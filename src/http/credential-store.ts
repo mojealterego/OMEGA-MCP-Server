@@ -364,6 +364,16 @@ export class CredentialStore implements CredentialManagementPort {
     return this.generation;
   }
 
+  getReplicationSnapshot(): {
+    readonly generation: number;
+    readonly credentials: readonly ClientCredential[];
+  } {
+    return Object.freeze({
+      generation: this.generation,
+      credentials: this.credentials
+    });
+  }
+
   list(): readonly CredentialSummary[] {
     return Object.freeze(this.credentials.map(credential => Object.freeze({
       clientId: credential.clientId,
