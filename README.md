@@ -34,11 +34,21 @@ The stdio process writes protocol messages to stdout. Diagnostics go to stderr.
 HTTP runs as a separate process and does not expose the stdio transport on a network socket:
 
 ```bash
-export OMEGA_HTTP_BEARER_TOKEN="$(openssl rand -base64 48 | tr -d '\n')"
+export OMEGA_HTTP_CLIENTS_JSON="$(node -e '
+const crypto = require("node:crypto");
+process.stdout.write(JSON.stringify([{
+  clientId: "newgpt-edge",
+  token: crypto.randomBytes(48).toString("base64url"),
+  scopes: ["system.health", "runtime.read", "runtime.probe"],
+  expiresAt: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+  maxConcurrentRequests: 4,
+  maxRequestsPerMinute: 120
+}]));
+')"
 npm run start:http
 ```
 
-The default bind is `127.0.0.1:8787`; the MCP endpoint is `/mcp`. Every request requires the configured bearer token. The token must contain 32–4096 bearer-safe characters. Requests with an `Origin` header are accepted only when its serialized origin exactly matches `OMEGA_HTTP_ALLOWED_ORIGINS`. Requests without `Origin` are supported for native/non-browser MCP clients. Cross-origin browser CORS is intentionally not enabled in this phase.
+The default bind is `127.0.0.1:8787`; the MCP endpoint is `/mcp`. Every request requires one client token from `OMEGA_HTTP_CLIENTS_JSON`. The registry contains 1–64 unique clients, each with a unique 32–4096 character token, a client ID, explicit scopes, mandatory Unix expiry, and bounded concurrency/rate quotas. Tokens are compared by SHA-256 digest using a constant-time comparison; the token itself is never written to logs. Expiration is checked on every request. Requests with an `Origin` header are accepted only when its serialized origin exactly matches `OMEGA_HTTP_ALLOWED_ORIGINS`. Requests without `Origin` are supported for native/non-browser MCP clients. Cross-origin browser CORS is intentionally not enabled in this phase.
 
 Relevant configuration:
 
@@ -46,7 +56,7 @@ Relevant configuration:
 | --- | --- | --- |
 | `OMEGA_HTTP_HOST` | `127.0.0.1` | Bind address; loopback by default |
 | `OMEGA_HTTP_PORT` | `8787` | TCP port |
-| `OMEGA_HTTP_BEARER_TOKEN` | required | Secret bearer token (never logged) |
+| `OMEGA_HTTP_CLIENTS_JSON` | required | JSON registry of expiring client tokens, scopes and quotas |
 | `OMEGA_HTTP_ALLOWED_HOSTS` | bind hostname | Comma-separated Host hostname allowlist, without ports |
 | `OMEGA_HTTP_ALLOWED_ORIGINS` | empty | Exact comma-separated serialized origins |
 | `OMEGA_HTTP_MAX_BODY_BYTES` | `1048576` | Request body limit (1 KiB–4 MiB) |
@@ -54,7 +64,7 @@ Relevant configuration:
 
 A non-loopback bind fails startup unless explicit Host and Origin allowlists and `OMEGA_HTTP_TLS_TERMINATED=true` are configured. This variable is an operator assertion, not an in-process TLS implementation. For edge/VPS deployment, terminate TLS at a trusted reverse proxy, firewall the application port so only that proxy can reach it, and do not trust or consume client-supplied forwarded headers. The application itself speaks plain HTTP and must not be published directly to the public Internet.
 
-The Node adapter and MCP handler both enforce the configured streamed request-body limit; an oversized declared `Content-Length` is rejected before the adapter. Host and Origin checks and bearer authentication run before MCP handling. The Node server also bounds header count and request/header timeouts. Rejections and errors are recorded without request bodies, tokens, or tool arguments.
+The Node adapter and MCP handler both enforce the configured streamed request-body limit; an oversized declared `Content-Length` is rejected before the adapter. Host, Origin and client authentication run before MCP handling. The verified identity is forwarded as MCP `authInfo`; tool-level scope challenges apply `system.health` to `omega_health`, `runtime.read` to `omega_runtime_stats`, and `runtime.probe` to `omega_scheduler_probe`. The stdio entrypoint remains a locally trusted process and does not use HTTP scopes. Each client also receives an in-memory token-bucket rate limit and maximum in-flight request count; rejected requests return `429` with `Retry-After`. Limits are process-local and are not shared across multiple VPS replicas. The Node server also bounds header count and request/header timeouts. Rejections and errors are recorded without request bodies, tokens, client identities, or tool arguments.
 
 ## Safety boundary
 
@@ -67,4 +77,4 @@ This initial release exposes only health and runtime introspection tools. Ecosys
 
 ## Status
 
-This is the first executable foundation, not a production deployment. Production deployment, adapter implementations, durable shared state, load testing, and the Android device bridge remain gated work. The HTTP transport is implemented but has not yet been deployed or stress-tested.
+This is the first executable foundation, not a production deployment. Production deployment, OAuth authorization-server integration, external secret rotation/revocation, distributed rate limiting, adapter implementations, durable shared state, load testing, and the Android device bridge remain gated work. Static client credentials are loaded at process startup; rotation currently requires a controlled restart. The HTTP transport and client-scoped authorization are implemented but have not yet been deployed or stress-tested.
