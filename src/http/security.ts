@@ -79,8 +79,8 @@ function tokenDigest(token: string): Buffer {
   return createHash("sha256").update(token, "utf8").digest();
 }
 
-function digestMatches(candidate: string, credential: ClientCredential): boolean {
-  return timingSafeEqual(tokenDigest(candidate), Buffer.from(credential.tokenDigest, "hex"));
+function digestMatches(candidateDigest: Buffer, credential: ClientCredential): boolean {
+  return timingSafeEqual(candidateDigest, Buffer.from(credential.tokenDigest, "hex"));
 }
 
 export function authorizeHttpRequest(
@@ -114,9 +114,10 @@ export function authorizeHttpRequest(
     return { allowed: false, status: 401, reason: "authorization" };
   }
 
+  const candidateDigest = tokenDigest(candidate);
   let authenticated: ClientCredential | undefined;
   for (const client of policy.clients) {
-    const matched = digestMatches(candidate, client);
+    const matched = digestMatches(candidateDigest, client);
     if (matched && client.expiresAt > nowEpochSeconds) {
       authenticated = client;
     }
