@@ -229,6 +229,12 @@ export class CredentialStore implements CredentialManagementPort {
     nowEpochSeconds = Math.floor(Date.now() / 1000)
   ): Promise<CredentialStore> {
     const role = options.role ?? "standalone";
+    if (
+      role === "replica" &&
+      (typeof bootstrap === "string" ? bootstrap.trim().length > 0 : bootstrap.length > 0)
+    ) {
+      throw new Error("Replica credential stores cannot use local bootstrap credentials");
+    }
     const nodePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
     const hasReplicationIdentity =
       options.clusterId !== undefined ||
@@ -328,7 +334,8 @@ export class CredentialStore implements CredentialManagementPort {
           role === "authority" &&
           parsed.clusterId === undefined &&
           parsed.nodeId === undefined &&
-          parsed.authorityNodeId === undefined;
+          parsed.authorityNodeId === undefined &&
+          (parsed.replicationLeaseExpiresAt === undefined || parsed.replicationLeaseExpiresAt === 0);
 
         if (persistedRole !== role && !isSafeStandaloneUpgrade) {
           throw new Error("Credential store role mismatch; refuse to reuse a store owned by another node role");
