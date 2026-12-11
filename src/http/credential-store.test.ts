@@ -162,6 +162,30 @@ describe("durable credential store", () => {
     await store.close();
   });
 
+  it("snapshots mutable issue input before queueing the mutation", async () => {
+    const { store } = await createStore();
+    const input = {
+      clientId: "snapshot-client",
+      scopes: ["system.health"] as ("system.health" | "runtime.read")[],
+      expiresInSeconds: 1800,
+      maxConcurrentRequests: 2,
+      maxRequestsPerMinute: 60
+    };
+
+    const pending = store.issue(input);
+    input.clientId = "mutated-client";
+    input.scopes.push("runtime.read");
+    input.expiresInSeconds = 300;
+
+    const issued = await pending;
+    const listed = store.list().find(item => item.clientId === "snapshot-client");
+    expect(issued.clientId).toBe("snapshot-client");
+    expect(listed?.scopes).toEqual(["system.health"]);
+    expect(issued.expiresAt - Math.floor(Date.now() / 1000)).toBeGreaterThan(1700);
+    expect(store.list().some(item => item.clientId === "mutated-client")).toBe(false);
+    await store.close();
+  });
+
   it("serializes concurrent issue operations and prevents duplicate IDs", async () => {
     const { store } = await createStore();
     const input = {
