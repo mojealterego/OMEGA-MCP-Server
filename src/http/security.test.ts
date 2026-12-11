@@ -135,6 +135,110 @@ describe("HTTP configuration", () => {
     expect(config.security.allowedOrigins.has("https://console.example")).toBe(true);
   });
 
+  it("defaults to an isolated standalone credential node", () => {
+    const config = loadHttpConfig({});
+    expect(config.replication.role).toBe("standalone");
+    expect(config.replication.peers).toHaveLength(0);
+  });
+
+  it("configures an authority with HTTPS-only pairwise replica secrets", () => {
+    const config = loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "authority",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production",
+      OMEGA_CREDENTIAL_NODE_ID: "vps-authority",
+      OMEGA_CREDENTIAL_REPLICA_PEERS_JSON: JSON.stringify([
+        {
+          nodeId: "edge-01",
+          url: "https://edge-01.example/internal/credentials/replicate",
+          secret: "first-replica-pairwise-secret-that-is-long-enough"
+        },
+        {
+          nodeId: "edge-02",
+          url: "https://edge-02.example/internal/credentials/replicate",
+          secret: "second-replica-pairwise-secret-that-is-long-enough"
+        }
+      ])
+    });
+    expect(config.replication.role).toBe("authority");
+    expect(config.replication.authorityNodeId).toBe("vps-authority");
+    expect(config.replication.peers.map(peer => peer.nodeId)).toEqual(["edge-01", "edge-02"]);
+    expect(config.replication.peers[0]?.secret).not.toBe(config.replication.peers[1]?.secret);
+  });
+
+  it("requires a pairwise authority secret and distinct node ID on replicas", () => {
+    expect(() => loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "replica",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production",
+      OMEGA_CREDENTIAL_NODE_ID: "edge-01",
+      OMEGA_CREDENTIAL_AUTHORITY_NODE_ID: "vps-authority"
+    })).toThrow(/OMEGA_CREDENTIAL_REPLICATION_SECRET/);
+
+    const config = loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "replica",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production",
+      OMEGA_CREDENTIAL_NODE_ID: "edge-01",
+      OMEGA_CREDENTIAL_AUTHORITY_NODE_ID: "vps-authority",
+      OMEGA_CREDENTIAL_REPLICATION_SECRET: "edge-01-pairwise-secret-shared-with-authority"
+    });
+    expect(config.replication.role).toBe("replica");
+    expect(config.replication.peers).toHaveLength(0);
+  });
+
+  it("rejects replica peers with insecure URLs, duplicate identities or short secrets", () => {
+    const base = {
+      OMEGA_CREDENTIAL_NODE_ROLE: "authority",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production",
+      OMEGA_CREDENTIAL_NODE_ID: "vps-authority"
+    };
+    expect(() => loadHttpConfig({
+      ...base,
+      OMEGA_CREDENTIAL_REPLICA_PEERS_JSON: JSON.stringify([{
+        nodeId: "edge-01",
+        url: "http://edge-01.example/internal/credentials/replicate",
+        secret: "first-replica-pairwise-secret-that-is-long-enough"
+      }])
+    })).toThrow(/HTTPS/);
+    expect(() => loadHttpConfig({
+      ...base,
+      OMEGA_CREDENTIAL_REPLICA_PEERS_JSON: JSON.stringify([{
+        nodeId: "edge-01",
+        url: "https://edge-01.example/internal/credentials/replicate",
+        secret: "short"
+      }])
+    })).toThrow(/pairwise secret/);
+    expect(() => loadHttpConfig({
+      ...base,
+      OMEGA_CREDENTIAL_REPLICA_PEERS_JSON: JSON.stringify([
+        {
+          nodeId: "edge-01",
+          url: "https://edge-01.example/internal/credentials/replicate",
+          secret: "first-replica-pairwise-secret-that-is-long-enough"
+        },
+        {
+          nodeId: "edge-01",
+          url: "https://edge-02.example/internal/credentials/replicate",
+          secret: "second-replica-pairwise-secret-that-is-long-enough"
+        }
+      ])
+    })).toThrow(/unique/);
+  });
+
+  it("rejects incomplete or conflicting replication role configuration", () => {
+    expect(() => loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "leader"
+    })).toThrow(/ROLE/);
+    expect(() => loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "authority",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production",
+      OMEGA_CREDENTIAL_NODE_ID: "vps-authority",
+      OMEGA_CREDENTIAL_AUTHORITY_NODE_ID: "other-authority"
+    })).toThrow(/must equal/);
+    expect(() => loadHttpConfig({
+      OMEGA_CREDENTIAL_NODE_ROLE: "standalone",
+      OMEGA_CREDENTIAL_CLUSTER_ID: "omega-production"
+    })).toThrow(/require authority or replica/);
+  });
+
   it("rejects invalid origin and invalid body limit configuration", () => {
     expect(() => loadHttpConfig({
       OMEGA_HTTP_CLIENTS_JSON: registry(),
