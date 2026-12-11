@@ -221,6 +221,22 @@ describe("HTTP configuration", () => {
         }
       ])
     })).toThrow(/unique/);
+
+    expect(() => loadHttpConfig({
+      ...base,
+      OMEGA_CREDENTIAL_REPLICA_PEERS_JSON: JSON.stringify([
+        {
+          nodeId: "edge-01",
+          url: "https://edge-01.example/internal/credentials/replicate",
+          secret: "shared-pairwise-secret-that-is-at-least-32-chars"
+        },
+        {
+          nodeId: "edge-02",
+          url: "https://edge-02.example/internal/credentials/replicate",
+          secret: "shared-pairwise-secret-that-is-at-least-32-chars"
+        }
+      ])
+    })).toThrow(/unique/);
   });
 
   it("rejects incomplete or conflicting replication role configuration", () => {
