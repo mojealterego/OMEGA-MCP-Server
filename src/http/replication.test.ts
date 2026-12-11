@@ -143,6 +143,55 @@ describe("credential replication protocol", () => {
     )).toThrow(/acknowledgement failed verification/);
   });
 
+  it("resynchronizes a newer generation after an in-flight publish", async () => {
+    const firstStarted = new Promise<void>(resolve => { firstStartedResolve = resolve; });
+    const secondStarted = new Promise<number>(resolve => { secondStartedResolve = resolve; });
+    let firstStartedResolve: (() => void) | undefined;
+    let secondStartedResolve: ((generation: number) => void) | undefined;
+    let releaseFirst: (() => void) | undefined;
+    let generation = 7;
+
+    const publisher = new CredentialReplicationPublisher(
+      {
+        clusterId: identity.clusterId,
+        nodeId: identity.authorityNodeId,
+        authorityNodeId: identity.authorityNodeId,
+        leaseSeconds: identity.leaseSeconds
+      },
+      [peer],
+      {
+        getReplicationSnapshot: () => ({ generation, credentials: credentials() })
+      },
+      {
+        send: async (_url, snapshot) => {
+          if (snapshot.generation === 7) {
+            firstStartedResolve?.();
+            await new Promise<void>(resolve => { releaseFirst = resolve; });
+          } else {
+            secondStartedResolve?.(snapshot.generation);
+          }
+          return createCredentialReplicationAck({
+            clusterId: identity.clusterId,
+            nodeId: peer.nodeId,
+            authorityNodeId: identity.authorityNodeId,
+            generation: snapshot.generation,
+            status: "applied"
+          }, peer.secret);
+        }
+      }
+    );
+
+    publisher.start();
+    await firstStarted;
+    generation = 8;
+    const overlapping = await publisher.syncNow();
+    expect(overlapping.peers).toEqual([{ nodeId: peer.nodeId, status: "pending" }]);
+
+    releaseFirst?.();
+    await expect(secondStarted).resolves.toBe(8);
+    publisher.stop();
+  });
+
   it("bounds declared ACK Content-Length before reading the response body", async () => {
     const transport = new HttpCredentialReplicationTransport();
     const response = new Response("x".repeat(9000), {
