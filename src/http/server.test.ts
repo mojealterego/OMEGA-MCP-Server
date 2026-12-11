@@ -3,35 +3,35 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryTelemetry } from "../core/telemetry.js";
 import type { HttpRuntimeConfig } from "./config.js";
+import { parseClientCredentials } from "./clients.js";
 import { configureHttpServerLimits, createProtectedHttpServer } from "./server.js";
-import type { ClientCredential } from "./clients.js";
 
 const token = "omega-protected-http-test-token-32-characters";
+const now = 1_800_000_000;
 const expiry = 4_102_444_000;
 
-function createCredential(overrides: Partial<ClientCredential> = {}): ClientCredential {
-  return {
-    clientId: "newgpt-edge",
-    token,
-    tokenDigest: "c".repeat(64),
-    scopes: ["system.health", "runtime.read"],
-    expiresAt: expiry,
-    maxConcurrentRequests: 2,
-    maxRequestsPerMinute: 60,
-    ...overrides
-  };
-}
-
-function createFixture() {
+function createFixture(
+  maxConcurrentRequests = 2,
+  maxRequestsPerMinute = 60,
+  handlerDelayMs = 0
+) {
   let handlerCalls = 0;
   let receivedAuth: unknown;
   const telemetry = new MemoryTelemetry();
+  const credentials = parseClientCredentials(JSON.stringify([{
+    clientId: "newgpt-edge",
+    token,
+    scopes: ["system.health", "runtime.read"],
+    expiresAt: expiry,
+    maxConcurrentRequests,
+    maxRequestsPerMinute
+  }]), now);
   const config: HttpRuntimeConfig = {
     host: "127.0.0.1",
     port: 0,
     maxRequestBodyBytes: 8,
     security: {
-      clients: [createCredential()],
+      clients: credentials,
       allowedHostnames: new Set(["127.0.0.1"]),
       allowedOrigins: new Set(["https://console.example"])
     }
@@ -39,8 +39,13 @@ function createFixture() {
   const server = createProtectedHttpServer(config, (request, response) => {
     handlerCalls += 1;
     receivedAuth = request.auth;
-    response.writeHead(200, { "content-type": "text/plain" });
-    response.end("MCP handler reached");
+    return new Promise<void>(resolve => {
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "text/plain" });
+        response.end("MCP handler reached");
+        resolve();
+      }, handlerDelayMs);
+    });
   }, telemetry);
   configureHttpServerLimits(server);
   return {
@@ -93,8 +98,12 @@ afterEach(async () => {
   ));
 });
 
-async function startFixture() {
-  const fixture = createFixture();
+async function startFixture(
+  maxConcurrentRequests = 2,
+  maxRequestsPerMinute = 60,
+  handlerDelayMs = 0
+) {
+  const fixture = createFixture(maxConcurrentRequests, maxRequestsPerMinute, handlerDelayMs);
   fixtures.push(fixture);
   await new Promise<void>((resolve, reject) => {
     fixture.server.once("error", reject);
@@ -158,5 +167,26 @@ describe("protected HTTP server", () => {
     expect(pathResponse.status).toBe(404);
     expect(bodyResponse.status).toBe(413);
     expect(fixture.getHandlerCalls()).toBe(0);
+  });
+
+  it("rejects concurrent requests above the per-client limit", async () => {
+    const fixture = await startFixture(1, 60, 120);
+    const firstRequest = send(fixture.port, validHeaders);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const secondResponse = await send(fixture.port, validHeaders);
+    const firstResponse = await firstRequest;
+    expect(secondResponse.status).toBe(429);
+    expect(secondResponse.headers["retry-after"]).toBe("1");
+    expect(firstResponse.status).toBe(200);
+    expect(fixture.getHandlerCalls()).toBe(1);
+  });
+
+  it("applies a per-client token bucket rate limit", async () => {
+    const fixture = await startFixture(2, 1, 0);
+    const firstResponse = await send(fixture.port, validHeaders);
+    const secondResponse = await send(fixture.port, validHeaders);
+    expect(firstResponse.status).toBe(200);
+    expect(secondResponse.status).toBe(429);
+    expect(fixture.telemetry.events.some(event => event.event === "http_client_limit_rate")).toBe(true);
   });
 });
