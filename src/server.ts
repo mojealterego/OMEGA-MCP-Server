@@ -74,7 +74,7 @@ export function createOmegaMcpServer(
       try {
         return {
           content: [{ type: "text", text: JSON.stringify({
-            generation: credentialManager.list().length,
+            generation: credentialManager.getGeneration(),
             credentials: credentialManager.list().map(item => ({
               ...item,
               status: item.expiresAt > Math.floor(Date.now() / 1000) ? "active" : "expired"
