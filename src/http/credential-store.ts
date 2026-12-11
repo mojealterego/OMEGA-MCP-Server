@@ -616,7 +616,8 @@ export class CredentialStore implements CredentialManagementPort {
             this.statePath,
             incoming,
             generation,
-            leaseExpiresAt
+            leaseExpiresAt,
+            this.storeIdentity
           );
           this.credentials = incoming;
           this.replicationLeaseExpiresAt = leaseExpiresAt;
@@ -640,7 +641,8 @@ export class CredentialStore implements CredentialManagementPort {
         this.statePath,
         incoming,
         generation,
-        leaseExpiresAt
+        leaseExpiresAt,
+        this.storeIdentity
       );
       this.credentials = incoming;
       this.generation = generation;
@@ -674,7 +676,8 @@ export class CredentialStore implements CredentialManagementPort {
       this.statePath,
       credentials,
       nextGeneration,
-      this.replicationLeaseExpiresAt
+      this.replicationLeaseExpiresAt,
+      this.storeIdentity
     );
     this.credentials = credentials;
     this.generation = nextGeneration;
