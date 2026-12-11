@@ -49,7 +49,7 @@ export class BoundedRuntimeMetrics {
   }
 
   record(durationMs: number, outcome: RequestMetricOutcome): void {
-    if (!Number.isFinite(durationMs) || durationMs < 0) {
+    if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > Number.MAX_SAFE_INTEGER) {
       throw new Error("Runtime metric duration must be a finite non-negative number");
     }
     if (!Object.hasOwn(this.outcomeCounts, outcome)) {
