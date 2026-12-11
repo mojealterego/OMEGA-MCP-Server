@@ -322,6 +322,11 @@ describe("durable credential store", () => {
     directories.push(directory);
     const statePath = join(directory, "state", "clients.json");
 
+    const standalone = await CredentialStore.open(initialCredentials(), statePath);
+    openStores.push(standalone);
+    expect(standalone.getRole()).toBe("standalone");
+    await standalone.close();
+
     const authorityOptions = {
       role: "authority" as const,
       clusterId: "omega-prod",
@@ -331,6 +336,7 @@ describe("durable credential store", () => {
     const authority = await CredentialStore.open(initialCredentials(), statePath, authorityOptions);
     openStores.push(authority);
     expect(authority.getRole()).toBe("authority");
+    expect(authority.getGeneration()).toBe(1);
     await authority.close();
 
     await expect(CredentialStore.open(initialCredentials(), statePath, {
