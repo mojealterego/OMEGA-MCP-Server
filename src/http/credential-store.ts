@@ -156,23 +156,23 @@ function validateCredentialSet(
 }
 
 function validateIssueInput(input: IssueCredentialInput): IssueCredentialInput {
-  if (!CLIENT_ID_PATTERN.test(input.clientId)) throw new Error("Invalid client ID");
+  if (!CLIENT_ID_PATTERN.test(safeInput.clientId)) throw new Error("Invalid client ID");
   if (
-    !Array.isArray(input.scopes) ||
-    input.scopes.length < 1 ||
-    input.scopes.length > VALID_SCOPES.size ||
-    input.scopes.some(scope => !VALID_SCOPES.has(scope)) ||
-    new Set(input.scopes).size !== input.scopes.length
+    !Array.isArray(safeInput.scopes) ||
+    safeInput.scopes.length < 1 ||
+    safeInput.scopes.length > VALID_SCOPES.size ||
+    safeInput.scopes.some(scope => !VALID_SCOPES.has(scope)) ||
+    new Set(safeInput.scopes).size !== safeInput.scopes.length
   ) {
     throw new Error("Invalid credential scopes");
   }
-  if (!boundedInteger(input.expiresInSeconds, 300, 366 * 24 * 60 * 60)) {
+  if (!boundedInteger(safeInput.expiresInSeconds, 300, 366 * 24 * 60 * 60)) {
     throw new Error("Credential lifetime must be between five minutes and 366 days");
   }
-  if (!boundedInteger(input.maxConcurrentRequests, 1, 64)) {
+  if (!boundedInteger(safeInput.maxConcurrentRequests, 1, 64)) {
     throw new Error("Concurrency limit must be from 1 to 64");
   }
-  if (!boundedInteger(input.maxRequestsPerMinute, 1, 6000)) {
+  if (!boundedInteger(safeInput.maxRequestsPerMinute, 1, 6000)) {
     throw new Error("Rate limit must be from 1 to 6000");
   }
   return input;
@@ -287,11 +287,16 @@ export class CredentialStore implements CredentialManagementPort {
   }
 
   issue(input: IssueCredentialInput): Promise<IssuedCredential> {
+    validateIssueInput(input);
+    const safeInput: IssueCredentialInput = Object.freeze({
+      ...input,
+      scopes: Object.freeze([...safeInput.scopes])
+    });
+
     return this.enqueue(async () => {
       this.ensureOpen();
       const now = Math.floor(Date.now() / 1000);
-      validateIssueInput(input);
-      if (this.credentials.some(credential => credential.clientId === input.clientId)) {
+      if (this.credentials.some(credential => credential.clientId === safeInput.clientId)) {
         throw new Error("Client ID already exists");
       }
       if (this.credentials.length >= MAX_CREDENTIALS) {
@@ -300,16 +305,16 @@ export class CredentialStore implements CredentialManagementPort {
 
       const token = randomBytes(48).toString("base64url");
       const credential: ClientCredential = Object.freeze({
-        clientId: input.clientId,
+        clientId: safeInput.clientId,
         tokenDigest: sha256(token),
-        scopes: Object.freeze([...input.scopes]),
-        expiresAt: now + input.expiresInSeconds,
-        maxConcurrentRequests: input.maxConcurrentRequests,
-        maxRequestsPerMinute: input.maxRequestsPerMinute
+        scopes: Object.freeze([...safeInput.scopes]),
+        expiresAt: now + safeInput.expiresInSeconds,
+        maxConcurrentRequests: safeInput.maxConcurrentRequests,
+        maxRequestsPerMinute: safeInput.maxRequestsPerMinute
       });
       const next = Object.freeze([...this.credentials, credential]);
       await this.commit(next);
-      return Object.freeze({ clientId: input.clientId, token, expiresAt: credential.expiresAt });
+      return Object.freeze({ clientId: safeInput.clientId, token, expiresAt: credential.expiresAt });
     });
   }
 
