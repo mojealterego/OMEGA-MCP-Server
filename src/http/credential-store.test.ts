@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -204,6 +204,38 @@ describe("durable credential store", () => {
     expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
     expect(store.list().filter(item => item.clientId === "parallel-client")).toHaveLength(1);
     await store.close();
+  });
+
+  it("migrates legacy v1 credentials to the baseline mcp.invoke scope atomically", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-credential-scope-migration-"));
+    directories.push(directory);
+    const stateDirectory = join(directory, "state");
+    await mkdir(stateDirectory, { mode: 0o700 });
+    const statePath = join(stateDirectory, "clients.json");
+
+    const legacyCredentials = initialCredentials().map(credential => ({
+      ...credential,
+      scopes: credential.scopes.filter(scope => scope !== "mcp.invoke")
+    }));
+    await writeFile(statePath, JSON.stringify({
+      version: 1,
+      generation: 7,
+      credentials: legacyCredentials
+    }), { encoding: "utf8", mode: 0o600 });
+    await chmod(statePath, 0o600);
+
+    const migrated = await CredentialStore.open("", statePath);
+    openStores.push(migrated);
+    expect(migrated.getGeneration()).toBe(8);
+    expect(migrated.list().every(credential => credential.scopes.includes("mcp.invoke"))).toBe(true);
+
+    const persisted = JSON.parse(await readFile(statePath, "utf8")) as {
+      generation: number;
+      credentials: Array<{ scopes: string[] }>;
+    };
+    expect(persisted.generation).toBe(8);
+    expect(persisted.credentials.every(credential => credential.scopes.includes("mcp.invoke"))).toBe(true);
+    await migrated.close();
   });
 
   it("requires bootstrap JSON only when the durable state file does not exist", async () => {
