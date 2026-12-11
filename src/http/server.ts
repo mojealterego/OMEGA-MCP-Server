@@ -3,7 +3,6 @@ import type { HttpRuntimeConfig } from "./config.js";
 import { authorizeHttpRequest, type AuthenticatedClient } from "./security.js";
 import { ClientRequestLimiter } from "./limiter.js";
 import type { TelemetrySink } from "../core/telemetry.js";
-import type { McpCallerIdentity } from "../core/auth.js";
 
 export type NodeMcpRequestHandler = (
   request: IncomingMessage & { auth?: AuthenticatedClient },
