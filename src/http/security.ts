@@ -1,12 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { ClientCredential } from "./clients.js";
+import type { McpCallerIdentity } from "../core/auth.js";
 
-export interface AuthenticatedClient {
-  readonly token: string;
-  readonly clientId: string;
-  readonly scopes: string[];
-  readonly expiresAt: number;
-}
+export type AuthenticatedClient = McpCallerIdentity;
 
 export interface HttpSecurityPolicy {
   readonly clients: readonly ClientCredential[];
