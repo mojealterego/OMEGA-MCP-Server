@@ -209,6 +209,58 @@ describe("protected HTTP server", () => {
     expect(fixture.getHandlerCalls()).toBe(1);
   });
 
+  it("does not release concurrency when a client disconnects before server work settles", async () => {
+    const fixture = await startFixture(1, 60, 0);
+    let resolveWork: (() => void) | undefined;
+    let handlerStarted: (() => void) | undefined;
+    const started = new Promise<void>(resolve => { handlerStarted = resolve; });
+    const nonCooperativeServer = createProtectedHttpServer(
+      {
+        host: "127.0.0.1",
+        port: 0,
+        maxRequestBodyBytes: 1024,
+        security: {
+          clients: parseClientCredentials(JSON.stringify([{
+            clientId: "newgpt-edge",
+            token,
+            scopes: ["system.health"],
+            expiresAt: expiry,
+            maxConcurrentRequests: 1,
+            maxRequestsPerMinute: 60
+          }]), now),
+          allowedHostnames: new Set(["127.0.0.1"]),
+          allowedOrigins: new Set(["https://console.example"])
+        }
+      },
+      () => {
+        handlerStarted?.();
+        return new Promise<void>(resolve => { resolveWork = resolve; });
+      },
+      fixture.telemetry
+    );
+    fixtures.push({
+      ...fixture,
+      server: nonCooperativeServer
+    });
+    await new Promise<void>((resolve, reject) => {
+      nonCooperativeServer.once("error", reject);
+      nonCooperativeServer.listen(0, "127.0.0.1", resolve);
+    });
+    const address = nonCooperativeServer.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("Non-cooperative test server did not bind a TCP port");
+    }
+    const port = (address as AddressInfo).port;
+    const request = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/mcp", headers: validHeaders });
+    request.end();
+    await started;
+    request.destroy();
+    const denied = await send(port, validHeaders);
+    expect(denied.status).toBe(429);
+    expect(fixture.getHandlerCalls()).toBe(0);
+    resolveWork?.();
+  });
+
   it("applies a per-client token bucket rate limit", async () => {
     const fixture = await startFixture(2, 1, 0);
     const firstResponse = await send(fixture.port, validHeaders);
