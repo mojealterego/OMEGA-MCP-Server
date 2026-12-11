@@ -20,6 +20,7 @@ const readonlyToken = "omega-credential-readonly-integration-token-32chars";
 interface CredentialAdminFixture {
   readonly admin: Client;
   readonly readonlyClient: Client;
+  readonly clients: Client[];
   readonly store: CredentialStore;
   readonly statePath: string;
   readonly server: Server;
@@ -128,6 +129,7 @@ async function startFixture(): Promise<CredentialAdminFixture> {
     const fixture: CredentialAdminFixture = {
       admin,
       readonlyClient,
+      clients,
       store,
       statePath,
       server,
@@ -168,15 +170,13 @@ async function connectAdditionalClient(
     { versionNegotiation: { mode: "auto" } }
   );
   await client.connect(transport);
+  service.clients.push(client);
   return client;
 }
 
 afterEach(async () => {
   await Promise.all(fixtures.splice(0).map(async fixture => {
-    await Promise.all([
-      fixture.admin.close().catch(() => undefined),
-      fixture.readonlyClient.close().catch(() => undefined)
-    ]);
+    await Promise.all(fixture.clients.map(client => client.close().catch(() => undefined)));
     await new Promise<void>(resolve => {
       if (!fixture.server.listening) {
         resolve();
