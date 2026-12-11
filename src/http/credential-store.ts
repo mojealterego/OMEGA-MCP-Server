@@ -348,8 +348,8 @@ export class CredentialStore implements CredentialManagementPort {
 
   getCredentialsForAuthentication(nowEpochSeconds = Math.floor(Date.now() / 1000)): readonly ClientCredential[] {
     if (this.role === "replica" && (
-      this.generation === 0 ||
-      this.replicationLeaseExpiresAt <= nowEpochSeconds
+      this.replicationLeaseExpiresAt <= nowEpochSeconds ||
+      this.credentials.length === 0
     )) {
       throw new Error("Replica credential snapshot lease is absent or expired");
     }
@@ -486,7 +486,7 @@ export class CredentialStore implements CredentialManagementPort {
       if (this.role !== "replica") {
         throw new Error("Only replica nodes may apply credential snapshots");
       }
-      if (!boundedInteger(generation, 1, Number.MAX_SAFE_INTEGER)) {
+      if (!boundedInteger(generation, 0, Number.MAX_SAFE_INTEGER)) {
         throw new Error("Replicated credential generation is invalid");
       }
       const now = Math.floor(Date.now() / 1000);
@@ -506,6 +506,21 @@ export class CredentialStore implements CredentialManagementPort {
         throw new Error("Stale credential replication generation");
       }
       if (generation === this.generation) {
+        if (
+          this.generation === 0 &&
+          this.credentials.length === 0 &&
+          this.replicationLeaseExpiresAt === 0
+        ) {
+          await CredentialStore.persistState(
+            this.statePath,
+            incoming,
+            generation,
+            leaseExpiresAt
+          );
+          this.credentials = incoming;
+          this.replicationLeaseExpiresAt = leaseExpiresAt;
+          return "applied";
+        }
         if (incomingHash !== currentHash) {
           throw new Error("Credential replication generation conflict");
         }
