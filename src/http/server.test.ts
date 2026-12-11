@@ -158,7 +158,7 @@ describe("protected HTTP server", () => {
     expect(fixture.getHandlerCalls()).toBe(1);
     expect(fixture.getReceivedAuth()).toMatchObject({
       clientId: "newgpt-edge",
-      scopes: ["mcp.invoke", "system.health", "runtime.read"],
+      scopes: ["system.health", "runtime.read"],
       expiresAt: expiry
     });
     expect(fixture.metrics.snapshot()).toMatchObject({
@@ -340,7 +340,7 @@ describe("protected HTTP server", () => {
     let currentCredentials = parseClientCredentials(JSON.stringify([{
       clientId: "newgpt-edge",
       token,
-      scopes: ["mcp.invoke", "system.health", "runtime.read"],
+      scopes: ["system.health", "runtime.read"],
       expiresAt: expiry,
       maxConcurrentRequests: 2,
       maxRequestsPerMinute: 60
@@ -351,7 +351,7 @@ describe("protected HTTP server", () => {
     currentCredentials = parseClientCredentials(JSON.stringify([{
       clientId: "newgpt-edge",
       token: tokenB,
-      scopes: ["mcp.invoke", "system.health", "runtime.read"],
+      scopes: ["system.health", "runtime.read"],
       expiresAt: expiry,
       maxConcurrentRequests: 2,
       maxRequestsPerMinute: 60
