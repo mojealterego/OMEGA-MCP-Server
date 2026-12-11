@@ -61,6 +61,35 @@ describe("per-client request limiter", () => {
     expect(limiter.snapshot("unknown")).toBeUndefined();
   });
 
+  it("preserves in-flight leases when a client is revoked and reissued", () => {
+    const limiter = new ClientRequestLimiter([client("client-a", 1, 60)], 0);
+    const active = limiter.acquire("client-a", 0);
+    expect(active.ok).toBe(true);
+
+    limiter.sync([], 1);
+    expect(limiter.acquire("client-a", 1).ok).toBe(false);
+    expect(limiter.snapshot("client-a")).toBeUndefined();
+
+    limiter.sync([client("client-a", 1, 60)], 2);
+    expect(limiter.acquire("client-a", 2)).toMatchObject({
+      ok: false,
+      reason: "concurrency"
+    });
+
+    if (active.ok) active.release();
+    expect(limiter.acquire("client-a", 3).ok).toBe(true);
+  });
+
+  it("updates quotas without resetting a client's current rate allowance", () => {
+    const limiter = new ClientRequestLimiter([client("client-a", 2, 1)], 0);
+    expect(limiter.acquire("client-a", 0).ok).toBe(true);
+    limiter.sync([client("client-a", 2, 2)], 1);
+    expect(limiter.acquire("client-a", 1)).toMatchObject({
+      ok: false,
+      reason: "rate"
+    });
+  });
+
   it("does not spend a rate token when concurrency is already full", () => {
     const limiter = new ClientRequestLimiter([client("client-a", 1, 1)], 0);
     const lease = limiter.acquire("client-a", 0);
