@@ -6,7 +6,6 @@ import { ReadThroughCache } from "./core/cache.js";
 import { AdapterRegistry } from "./adapters/registry.js";
 import { StderrTelemetry } from "./core/telemetry.js";
 import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
-import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
