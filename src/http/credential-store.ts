@@ -77,6 +77,8 @@ export type ReplicatedSnapshotResult = "applied" | "unchanged";
 
 export interface CredentialManagementPort {
   getGeneration(): number;
+  getAuthorityEpoch?(): number;
+  getRole?(): CredentialStoreRole;
   list(): readonly CredentialSummary[];
   issue(input: IssueCredentialInput): Promise<IssuedCredential>;
   rotate(clientId: string): Promise<IssuedCredential>;
