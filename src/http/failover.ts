@@ -1,4 +1,11 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  randomUUID,
+  sign as signDetached,
+  verify as verifyDetached,
+  type KeyObject
+} from "node:crypto";
 
 const CERTIFICATE_VERSION = 1;
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
@@ -68,12 +75,30 @@ function requireIdentifier(value: unknown, name: string): string {
   return value;
 }
 
-function requireSecret(secret: string): Buffer {
-  const key = Buffer.from(secret, "utf8");
-  if (key.length < 32 || key.length > 4096) {
-    throw new CredentialFailoverError("Failover signing secret must be 32–4096 UTF-8 bytes");
+function privateKeyFromPem(pem: string): KeyObject {
+  try {
+    const key = createPrivateKey(pem);
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new CredentialFailoverError("Failover signing key must be Ed25519");
+    }
+    return key;
+  } catch (error) {
+    if (error instanceof CredentialFailoverError) throw error;
+    throw new CredentialFailoverError("Failover private key is invalid");
   }
-  return key;
+}
+
+function publicKeyFromPem(pem: string): KeyObject {
+  try {
+    const key = createPublicKey(pem);
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new CredentialFailoverError("Failover verification key must be Ed25519");
+    }
+    return key;
+  } catch (error) {
+    if (error instanceof CredentialFailoverError) throw error;
+    throw new CredentialFailoverError("Failover public key is invalid");
+  }
 }
 
 function payload(input: CredentialFailoverCertificateInput & {
@@ -94,17 +119,13 @@ function payload(input: CredentialFailoverCertificateInput & {
   });
 }
 
-function sign(secret: string, value: string): string {
-  return createHmac("sha256", requireSecret(secret)).update(value, "utf8").digest("hex");
-}
-
 export function createCredentialFailoverCertificate(
   input: Omit<CredentialFailoverCertificateInput, "issuedAt" | "expiresAt" | "transitionId"> & {
     readonly issuedAt?: number;
     readonly expiresAt?: number;
     readonly transitionId?: string;
   },
-  secret: string,
+  privateKeyPem: string,
   nowEpochSeconds = Math.floor(Date.now() / 1000)
 ): CredentialFailoverCertificate {
   const clusterId = requireIdentifier(input.clusterId, "cluster ID");
@@ -141,15 +162,17 @@ export function createCredentialFailoverCertificate(
     expiresAt,
     transitionId
   };
-  return Object.freeze({
-    ...unsigned,
-    signature: sign(secret, payload(unsigned))
-  });
+  const signature = signDetached(
+    null,
+    Buffer.from(payload(unsigned), "utf8"),
+    privateKeyFromPem(privateKeyPem)
+  ).toString("base64url");
+  return Object.freeze({ ...unsigned, signature });
 }
 
 export function verifyCredentialFailoverCertificate(
   input: unknown,
-  secret: string,
+  publicKeyPem: string,
   current: CredentialFailoverCurrentIdentity,
   target: CredentialFailoverTargetIdentity,
   nowEpochSeconds = Math.floor(Date.now() / 1000)
@@ -196,7 +219,7 @@ export function verifyCredentialFailoverCertificate(
       !boundedInteger(certificate.issuedAt, 1, 4_102_444_800) ||
       !boundedInteger(certificate.expiresAt, certificate.issuedAt + 1, certificate.issuedAt + MAX_CERTIFICATE_LIFETIME_SECONDS) ||
       typeof certificate.signature !== "string" ||
-      !/^[a-f0-9]{64}$/.test(certificate.signature)) {
+      !/^[A-Za-z0-9_-]{80,100}$/.test(certificate.signature)) {
     throw new CredentialFailoverError("Failover certificate fields are invalid");
   }
   if (certificate.issuedAt > nowEpochSeconds + 30 ||
@@ -220,13 +243,15 @@ export function verifyCredentialFailoverCertificate(
     throw new CredentialFailoverError("Candidate generation does not match the signed promotion generation");
   }
 
-  const expected = Buffer.from(sign(secret, payload({
-    ...certificate,
-    transitionId: certificate.transitionId
-  })), "hex");
-  const supplied = Buffer.from(certificate.signature, "hex");
-  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
-    throw new CredentialFailoverError("Failover certificate signature is invalid");
-  }
+  const valid = verifyDetached(
+    null,
+    Buffer.from(payload({
+      ...certificate,
+      transitionId: certificate.transitionId
+    }), "utf8"),
+    publicKeyFromPem(publicKeyPem),
+    Buffer.from(certificate.signature, "base64url")
+  );
+  if (!valid) throw new CredentialFailoverError("Failover certificate signature is invalid");
   return Object.freeze(certificate as CredentialFailoverCertificate);
 }
