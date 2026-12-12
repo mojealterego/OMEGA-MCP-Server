@@ -78,6 +78,8 @@ export interface CredentialReplicationPeerStatus {
 
 export interface CredentialReplicationHealthSnapshot {
   readonly running: boolean;
+  readonly authorityNodeId: string;
+  readonly authorityEpoch: number;
   readonly configuredPeers: number;
   readonly syncedPeers: number;
   readonly pendingPeers: number;
@@ -700,6 +702,8 @@ export class CredentialReplicationPublisher {
     const syncedPeers = peers.filter(peer => peer.status === "synced").length;
     return Object.freeze({
       running: this.running,
+      authorityNodeId: this.identity.authorityNodeId,
+      authorityEpoch: this.identity.authorityEpoch,
       configuredPeers: peers.length,
       syncedPeers,
       pendingPeers: peers.length - syncedPeers,
