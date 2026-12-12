@@ -11,6 +11,7 @@ Capability server for the OMEGA ecosystem. It is designed as a bounded adapter p
 - Redacted structured telemetry (never records arguments or tool output).
 - Runtime health, scheduler and bounded HTTP latency statistics (p50/p95/p99) tools.
 - Deterministic unit tests for limits, scheduler, cache, redaction, and tool policy.
+- Controlled single-writer failover with offline Ed25519 certificates, durable authority epochs, old-authority step-down and fail-closed follower adoption.
 
 ## Requirements
 
