@@ -54,6 +54,13 @@ describe("signed authority failover certificates", () => {
     expect(verified.promotedGeneration).toBe(18);
   });
 
+  it("never accepts a private key as the server-side verification key", () => {
+    const certificate = createCertificate();
+    expect(() => verifyCredentialFailoverCertificate(
+      certificate, privateKeyPem, current, candidate, now
+    )).toThrow(/public PEM, never private key material/);
+  });
+
   it("rejects a modified certificate and an unrelated public key", () => {
     const certificate = createCertificate();
     expect(() => verifyCredentialFailoverCertificate({
