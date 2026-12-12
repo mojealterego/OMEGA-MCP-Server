@@ -39,7 +39,14 @@ async function main(): Promise<void> {
           role: config.replication.role,
           clusterId: requireReplicationValue(config.replication.clusterId, "clusterId"),
           nodeId: requireReplicationValue(config.replication.nodeId, "nodeId"),
-          authorityNodeId: requireReplicationValue(config.replication.authorityNodeId, "authorityNodeId")
+          authorityNodeId: requireReplicationValue(config.replication.authorityNodeId, "authorityNodeId"),
+          authorityEpoch: config.replication.authorityEpoch,
+          ...(config.replication.failoverCertificate === undefined
+            ? {}
+            : { failoverCertificate: config.replication.failoverCertificate }),
+          ...(config.replication.failoverSecret === undefined
+            ? {}
+            : { failoverSecret: config.replication.failoverSecret })
         }
   );
 
@@ -53,6 +60,7 @@ async function main(): Promise<void> {
           clusterId: requireReplicationValue(config.replication.clusterId, "clusterId"),
           nodeId: requireReplicationValue(config.replication.nodeId, "nodeId"),
           authorityNodeId: requireReplicationValue(config.replication.authorityNodeId, "authorityNodeId"),
+          authorityEpoch: config.replication.authorityEpoch,
           leaseSeconds: config.replication.leaseSeconds
         };
 
