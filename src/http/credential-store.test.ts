@@ -234,11 +234,11 @@ describe("durable credential store", () => {
 
     const credentials = initialCredentials();
     const leaseExpiresAt = Math.floor(Date.now() / 1000) + 60;
-    const applied = await replica.applyReplicatedSnapshot(credentials, 0, leaseExpiresAt);
+    const applied = await replica.applyReplicatedSnapshot(credentials, 0, 0, leaseExpiresAt);
     expect(applied).toBe("applied");
     expect(replica.getCredentialsForAuthentication()).toHaveLength(2);
 
-    const refreshed = await replica.applyReplicatedSnapshot(credentials, 0, leaseExpiresAt + 1);
+    const refreshed = await replica.applyReplicatedSnapshot(credentials, 0, 0, leaseExpiresAt + 1);
     expect(refreshed).toBe("unchanged");
     expect(replica.getGeneration()).toBe(0);
     await replica.close();
@@ -271,10 +271,10 @@ describe("durable credential store", () => {
 
     const now = Math.floor(Date.now() / 1000);
     const credentials = initialCredentials();
-    await replica.applyReplicatedSnapshot(credentials, 0, now + 60);
-    await replica.applyReplicatedSnapshot(credentials, 1, now + 60);
+    await replica.applyReplicatedSnapshot(credentials, 0, 0, now + 60);
+    await replica.applyReplicatedSnapshot(credentials, 1, 0, now + 60);
 
-    await expect(replica.applyReplicatedSnapshot(credentials, 0, now + 60))
+    await expect(replica.applyReplicatedSnapshot(credentials, 0, 0, now + 60))
       .rejects.toThrow(/Stale credential replication generation/);
 
     const conflicting = parseClientCredentials(JSON.stringify([
@@ -295,7 +295,7 @@ describe("durable credential store", () => {
         maxRequestsPerMinute: 30
       }
     ]));
-    await expect(replica.applyReplicatedSnapshot(conflicting, 1, now + 60))
+    await expect(replica.applyReplicatedSnapshot(conflicting, 1, 0, now + 60))
       .rejects.toThrow(/generation conflict/);
     expect(replica.getGeneration()).toBe(1);
     await replica.close();
@@ -314,7 +314,7 @@ describe("durable credential store", () => {
     openStores.push(replica);
 
     const now = Math.floor(Date.now() / 1000);
-    await replica.applyReplicatedSnapshot(initialCredentials(), 0, now + 15);
+    await replica.applyReplicatedSnapshot(initialCredentials(), 0, 0, now + 15);
     expect(replica.getCredentialsForAuthentication(now + 14)).toHaveLength(2);
     expect(() => replica.getCredentialsForAuthentication(now + 15)).toThrow(/lease is absent or expired/);
     await replica.close();
@@ -342,7 +342,7 @@ describe("durable credential store", () => {
     };
     const replica = await CredentialStore.open("", statePath, replicaOptions);
     openStores.push(replica);
-    await replica.applyReplicatedSnapshot(initialCredentials(), 0, Math.floor(Date.now() / 1000) + 60);
+    await replica.applyReplicatedSnapshot(initialCredentials(), 0, 0, Math.floor(Date.now() / 1000) + 60);
     await replica.close();
 
     await expect(CredentialStore.open("", statePath, {
