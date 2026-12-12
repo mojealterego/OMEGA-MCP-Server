@@ -359,6 +359,8 @@ describe("credential replication protocol", () => {
     const health = publisher.getStatus();
     expect(health.running).toBe(false);
     expect(health.latestGeneration).toBe(7);
+    expect(health.authorityNodeId).toBe(identity.authorityNodeId);
+    expect(health.authorityEpoch).toBe(identity.authorityEpoch);
     expect(health.configuredPeers).toBe(2);
     expect(health.syncedPeers).toBe(1);
     expect(health.pendingPeers).toBe(1);
