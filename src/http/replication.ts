@@ -62,8 +62,31 @@ export interface CredentialReplicationSnapshotSource {
   getReplicationSnapshot(): CredentialReplicationStateSnapshot;
 }
 
+export interface CredentialReplicationPeerStatus {
+  readonly nodeId: string;
+  readonly status: "never_synced" | "synced" | "pending";
+  readonly lastAttemptAt?: number;
+  readonly lastAttemptGeneration?: number;
+  readonly lastSuccessAt?: number;
+  readonly lastGeneration?: number;
+  readonly lastDurationMs?: number;
+  readonly consecutiveFailures: number;
+}
+
+export interface CredentialReplicationHealthSnapshot {
+  readonly running: boolean;
+  readonly configuredPeers: number;
+  readonly syncedPeers: number;
+  readonly pendingPeers: number;
+  readonly latestGeneration?: number;
+  readonly lastSyncAt?: number;
+  readonly lastDurationMs?: number;
+  readonly peers: readonly CredentialReplicationPeerStatus[];
+}
+
 export interface CredentialReplicationSyncPort {
   syncNow(): Promise<CredentialReplicationResult>;
+  getStatus?(): CredentialReplicationHealthSnapshot;
 }
 
 export interface CredentialReplicationApplyPort {
@@ -620,13 +643,46 @@ export class CredentialReplicationPublisher {
   private running = false;
   private resyncRequested = false;
   private readonly activeControllers = new Set<AbortController>();
+  private readonly peerStatuses = new Map<string, CredentialReplicationPeerStatus>();
+  private lastSyncAt: number | undefined;
+  private lastDurationMs: number | undefined;
+  private latestGeneration: number | undefined;
 
   constructor(
     private readonly identity: CredentialReplicationIdentity,
     private readonly peers: readonly CredentialReplicationPeer[],
     private readonly source: CredentialReplicationSnapshotSource,
     private readonly transport: CredentialReplicationTransport = new HttpCredentialReplicationTransport()
-  ) {}
+  ) {
+    for (const peer of peers) {
+      this.peerStatuses.set(peer.nodeId, Object.freeze({
+        nodeId: peer.nodeId,
+        status: "never_synced",
+        consecutiveFailures: 0
+      }));
+    }
+  }
+
+  getStatus(): CredentialReplicationHealthSnapshot {
+    const peers = Object.freeze([...this.peerStatuses.values()].map(status =>
+      Object.freeze({ ...status })
+    ));
+    const syncedPeers = peers.filter(peer => peer.status === "synced").length;
+    return Object.freeze({
+      running: this.running,
+      configuredPeers: peers.length,
+      syncedPeers,
+      pendingPeers: peers.length - syncedPeers,
+      ...(this.latestGeneration === undefined ? {} : { latestGeneration: this.latestGeneration }),
+      ...(this.lastSyncAt === undefined ? {} : { lastSyncAt: this.lastSyncAt }),
+      ...(this.lastDurationMs === undefined ? {} : { lastDurationMs: this.lastDurationMs }),
+      peers
+    });
+  }
+
+  private updatePeerStatus(nodeId: string, status: CredentialReplicationPeerStatus): void {
+    this.peerStatuses.set(nodeId, Object.freeze(status));
+  }
 
   start(): void {
     if (this.timer !== undefined || this.peers.length === 0) return;
@@ -659,9 +715,23 @@ export class CredentialReplicationPublisher {
     }
 
     this.running = true;
+    const syncStartedAt = Date.now();
+    this.latestGeneration = generation;
     try {
       const credentials = snapshotState.credentials;
       const results = await Promise.all(this.peers.map(async peer => {
+        const peerStartedAt = Date.now();
+        const previous = this.peerStatuses.get(peer.nodeId);
+        this.updatePeerStatus(peer.nodeId, {
+          nodeId: peer.nodeId,
+          status: "pending",
+          lastAttemptAt: peerStartedAt,
+          lastAttemptGeneration: generation,
+          ...(previous?.lastSuccessAt === undefined ? {} : { lastSuccessAt: previous.lastSuccessAt }),
+          ...(previous?.lastGeneration === undefined ? {} : { lastGeneration: previous.lastGeneration }),
+          consecutiveFailures: previous?.consecutiveFailures ?? 0,
+          ...(previous?.lastDurationMs === undefined ? {} : { lastDurationMs: previous.lastDurationMs })
+        });
         const snapshot = createCredentialReplicationSnapshot({
           clusterId: this.identity.clusterId,
           authorityNodeId: this.identity.authorityNodeId,
@@ -680,8 +750,31 @@ export class CredentialReplicationPublisher {
             this.identity,
             generation
           );
+          const completedAt = Date.now();
+          this.updatePeerStatus(peer.nodeId, {
+            nodeId: peer.nodeId,
+            status: "synced",
+            lastAttemptAt: peerStartedAt,
+            lastAttemptGeneration: generation,
+            lastSuccessAt: completedAt,
+            lastGeneration: generation,
+            lastDurationMs: Math.max(0, completedAt - peerStartedAt),
+            consecutiveFailures: 0
+          });
           return { nodeId: peer.nodeId, status: "synced" as const };
         } catch {
+          const completedAt = Date.now();
+          const current = this.peerStatuses.get(peer.nodeId);
+          this.updatePeerStatus(peer.nodeId, {
+            nodeId: peer.nodeId,
+            status: "pending",
+            lastAttemptAt: peerStartedAt,
+            lastAttemptGeneration: generation,
+            ...(current?.lastSuccessAt === undefined ? {} : { lastSuccessAt: current.lastSuccessAt }),
+            ...(current?.lastGeneration === undefined ? {} : { lastGeneration: current.lastGeneration }),
+            lastDurationMs: Math.max(0, completedAt - peerStartedAt),
+            consecutiveFailures: (current?.consecutiveFailures ?? 0) + 1
+          });
           return { nodeId: peer.nodeId, status: "pending" as const };
         } finally {
           this.activeControllers.delete(controller);
@@ -691,6 +784,8 @@ export class CredentialReplicationPublisher {
       return Object.freeze({ generation, peers: Object.freeze(results) });
     } finally {
       this.running = false;
+      this.lastSyncAt = Date.now();
+      this.lastDurationMs = Math.max(0, this.lastSyncAt - syncStartedAt);
       if (this.resyncRequested && this.timer !== undefined) {
         this.resyncRequested = false;
         queueMicrotask(() => { void this.syncNow().catch(() => undefined); });
