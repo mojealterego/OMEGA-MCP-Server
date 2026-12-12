@@ -55,7 +55,7 @@ try {
     previousEpoch: integer(args, "previous-epoch"),
     newEpoch: integer(args, "new-epoch"),
     promotedGeneration: integer(args, "generation")
-  }, secret);
+  }, privateKeyPem);
   process.stdout.write(JSON.stringify(certificate, null, 2) + "\n");
 } catch (error) {
   const message = error instanceof Error ? error.message : "Invalid failover signing request";
