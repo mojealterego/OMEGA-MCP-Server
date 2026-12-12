@@ -264,6 +264,12 @@ describe("credential replication protocol", () => {
       }
     );
 
+    const initialHealth = publisher.getStatus();
+    expect(initialHealth.configuredPeers).toBe(2);
+    expect(initialHealth.syncedPeers).toBe(0);
+    expect(initialHealth.pendingPeers).toBe(2);
+    expect(initialHealth.peers.every(item => item.status === "never_synced")).toBe(true);
+
     const result = await publisher.syncNow();
     expect(result.generation).toBe(7);
     expect(result.peers).toEqual([
@@ -272,6 +278,33 @@ describe("credential replication protocol", () => {
     ]);
     expect(sent).toHaveLength(2);
     expect(JSON.stringify(result)).not.toContain(authoritySecret);
+
+    const health = publisher.getStatus();
+    expect(health.running).toBe(false);
+    expect(health.latestGeneration).toBe(7);
+    expect(health.configuredPeers).toBe(2);
+    expect(health.syncedPeers).toBe(1);
+    expect(health.pendingPeers).toBe(1);
+    expect(health.lastSyncAt).toBeDefined();
+    expect(health.lastDurationMs).toBeDefined();
+    expect(health.peers).toEqual([
+      expect.objectContaining({
+        nodeId: "edge-01",
+        status: "synced",
+        lastAttemptGeneration: 7,
+        lastGeneration: 7,
+        consecutiveFailures: 0
+      }),
+      expect.objectContaining({
+        nodeId: "edge-02",
+        status: "pending",
+        lastAttemptGeneration: 7,
+        consecutiveFailures: 1
+      })
+    ]);
+    expect(JSON.stringify(health)).not.toContain(authoritySecret);
+    expect(JSON.stringify(health)).not.toContain(peer.url);
+    expect(JSON.stringify(health)).not.toContain("edge-02.example");
     publisher.stop();
   });
 });
