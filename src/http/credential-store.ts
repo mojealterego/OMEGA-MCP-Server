@@ -62,7 +62,7 @@ export interface CredentialStoreOptions {
   readonly authorityNodeId?: string;
   readonly authorityEpoch?: number;
   readonly failoverCertificate?: CredentialFailoverCertificate;
-  readonly failoverSecret?: string;
+  readonly failoverPublicKey?: string;
 }
 
 interface DurableStoreIdentity {
@@ -248,7 +248,9 @@ export class CredentialStore implements CredentialManagementPort {
       options.clusterId !== undefined ||
       options.nodeId !== undefined ||
       options.authorityNodeId !== undefined ||
-      options.authorityEpoch !== undefined;
+      options.authorityEpoch !== undefined ||
+      options.failoverCertificate !== undefined ||
+      options.failoverPublicKey !== undefined;
 
     let storeIdentity: DurableStoreIdentity;
     if (role === "standalone") {
@@ -358,14 +360,14 @@ export class CredentialStore implements CredentialManagementPort {
           persistedRole === "replica" &&
           role !== "standalone" &&
           options.failoverCertificate !== undefined &&
-          options.failoverSecret !== undefined &&
+          options.failoverPublicKey !== undefined &&
           typeof parsed.clusterId === "string" &&
           typeof parsed.nodeId === "string" &&
           typeof parsed.authorityNodeId === "string"
         ) {
           verifiedFailover = verifyCredentialFailoverCertificate(
             options.failoverCertificate,
-            options.failoverSecret,
+            options.failoverPublicKey,
             {
               clusterId: parsed.clusterId,
               nodeId: parsed.nodeId,
