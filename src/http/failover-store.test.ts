@@ -26,6 +26,23 @@ afterEach(async () => {
 });
 
 describe("durable authority failover", () => {
+  it("does not allow a standalone store to bypass a non-zero epoch certificate", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-failover-standalone-bypass-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const standalone = await CredentialStore.open(credentials, statePath);
+    stores.push(standalone);
+    await standalone.close();
+
+    await expect(CredentialStore.open("", statePath, {
+      role: "authority",
+      clusterId: "omega-failover",
+      nodeId: "edge-01",
+      authorityNodeId: "edge-01",
+      authorityEpoch: 1
+    })).rejects.toThrow(/role mismatch/);
+  });
+
   it("promotes a replica only when its identity and generation match the signed certificate", async () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-failover-store-"));
     directories.push(directory);
