@@ -96,6 +96,7 @@ export interface CredentialReplicationApplyPort {
   applyReplicatedSnapshot(
     credentials: unknown,
     generation: number,
+    authorityEpoch: number,
     leaseExpiresAt: number
   ): Promise<"applied" | "unchanged">;
 }
@@ -415,8 +416,12 @@ export function createCredentialReplicationAck(
   secret: string,
   nowEpochSeconds = Math.floor(Date.now() / 1000)
 ): CredentialReplicationAck {
+  if (!boundedInteger(input.authorityEpoch, 0, Number.MAX_SAFE_INTEGER) ||
+      !boundedInteger(input.generation, 0, Number.MAX_SAFE_INTEGER)) {
+    throw new CredentialReplicationProtocolError(400, "Invalid acknowledgement epoch or generation");
+  }
   const payload = {
-    version: ENVELOPE_VERSION as 1,
+    version: ENVELOPE_VERSION as 2,
     clusterId: requireIdentifier(input.clusterId, "cluster ID"),
     nodeId: requireIdentifier(input.nodeId, "node ID"),
     authorityNodeId: requireIdentifier(input.authorityNodeId, "authority node ID"),
