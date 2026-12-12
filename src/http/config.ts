@@ -5,10 +5,14 @@ import {
 import type { ClientCredential } from "./clients.js";
 import type { CredentialStoreRole } from "./credential-store.js";
 import type { CredentialReplicationPeer } from "./replication.js";
+import type { CredentialFailoverCertificate } from "./failover.js";
 
 export interface HttpReplicationConfig {
   readonly role: CredentialStoreRole;
   readonly leaseSeconds: number;
+  readonly authorityEpoch: number;
+  readonly failoverCertificate?: CredentialFailoverCertificate;
+  readonly failoverSecret?: string;
   readonly clusterId?: string;
   readonly nodeId?: string;
   readonly authorityNodeId?: string;
@@ -105,6 +109,37 @@ export function loadHttpConfig(
     15,
     300
   );
+  const authorityEpoch = integerEnv(
+    env,
+    "OMEGA_CREDENTIAL_AUTHORITY_EPOCH",
+    0,
+    0,
+    Number.MAX_SAFE_INTEGER
+  );
+  const failoverCertificateRaw = env.OMEGA_CREDENTIAL_FAILOVER_CERT_JSON?.trim() || "";
+  const failoverSecret = env.OMEGA_CREDENTIAL_FAILOVER_SECRET?.trim() || "";
+  let failoverCertificate: CredentialFailoverCertificate | undefined;
+  if ((failoverCertificateRaw.length > 0) !== (failoverSecret.length > 0)) {
+    throw new Error("Failover certificate and OMEGA_CREDENTIAL_FAILOVER_SECRET must be configured together");
+  }
+  if (failoverSecret.length > 0 && (Buffer.byteLength(failoverSecret, "utf8") < 32 ||
+      Buffer.byteLength(failoverSecret, "utf8") > 4096)) {
+    throw new Error("OMEGA_CREDENTIAL_FAILOVER_SECRET must contain 32–4096 UTF-8 bytes");
+  }
+  if (failoverCertificateRaw.length > 0) {
+    if (Buffer.byteLength(failoverCertificateRaw, "utf8") > 16 * 1024) {
+      throw new Error("OMEGA_CREDENTIAL_FAILOVER_CERT_JSON exceeds 16 KiB");
+    }
+    try {
+      const parsed: unknown = JSON.parse(failoverCertificateRaw);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Certificate must be a JSON object");
+      }
+      failoverCertificate = parsed as CredentialFailoverCertificate;
+    } catch {
+      throw new Error("OMEGA_CREDENTIAL_FAILOVER_CERT_JSON is not a valid JSON certificate");
+    }
+  }
   const clusterIdRaw = env.OMEGA_CREDENTIAL_CLUSTER_ID?.trim() || "";
   const nodeIdRaw = env.OMEGA_CREDENTIAL_NODE_ID?.trim() || "";
   const configuredAuthorityNodeId = env.OMEGA_CREDENTIAL_AUTHORITY_NODE_ID?.trim() ?? "";
@@ -124,7 +159,10 @@ export function loadHttpConfig(
       nodeIdRaw.length > 0 ||
       configuredAuthorityNodeId.length > 0 ||
       peersRaw.length > 0 ||
-      signingSecret.length > 0
+      signingSecret.length > 0 ||
+      authorityEpoch !== 0 ||
+      failoverCertificateRaw.length > 0 ||
+      failoverSecret.length > 0
     ) {
       throw new Error("Replication identity and secrets require authority or replica role");
     }
@@ -223,6 +261,9 @@ export function loadHttpConfig(
   const replication: HttpReplicationConfig = Object.freeze({
     role,
     leaseSeconds,
+    authorityEpoch,
+    ...(failoverCertificate === undefined ? {} : { failoverCertificate }),
+    ...(failoverSecret.length === 0 ? {} : { failoverSecret }),
     ...(role === "standalone" ? {} : {
       clusterId: clusterIdRaw,
       nodeId: nodeIdRaw,
