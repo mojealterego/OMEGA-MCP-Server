@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   createCredentialFailoverCertificate,
@@ -6,7 +7,11 @@ import {
   type CredentialFailoverTargetIdentity
 } from "./failover.js";
 
-const secret = "omega-offline-recovery-secret-keep-out-of-server-env";
+const keyPair = generateKeyPairSync("ed25519");
+const privateKeyPem = keyPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const publicKeyPem = keyPair.publicKey.export({ type: "spki", format: "pem" }).toString();
+const otherPair = generateKeyPairSync("ed25519");
+const otherPublicKeyPem = otherPair.publicKey.export({ type: "spki", format: "pem" }).toString();
 const now = 1_800_000_000;
 const current: CredentialFailoverCurrentIdentity = {
   clusterId: "omega-production",
@@ -28,7 +33,7 @@ function createCertificate() {
     issuedAt: now,
     expiresAt: now + 900,
     transitionId: "transition-omega-05"
-  }, secret, now);
+  }, privateKeyPem, now);
 }
 
 const candidate: CredentialFailoverTargetIdentity = {
@@ -40,24 +45,23 @@ const candidate: CredentialFailoverTargetIdentity = {
 };
 
 describe("signed authority failover certificates", () => {
-  it("verifies an offline-signed promotion for the exact replica generation", () => {
+  it("verifies an offline Ed25519 signature for the exact replica generation", () => {
     const certificate = createCertificate();
     const verified = verifyCredentialFailoverCertificate(
-      certificate, secret, current, candidate, now
+      certificate, publicKeyPem, current, candidate, now
     );
     expect(verified.newEpoch).toBe(5);
     expect(verified.promotedGeneration).toBe(18);
   });
 
-  it("rejects a modified certificate and an incorrect recovery key", () => {
+  it("rejects a modified certificate and an unrelated public key", () => {
     const certificate = createCertificate();
     expect(() => verifyCredentialFailoverCertificate({
       ...certificate,
       newEpoch: 6
-    }, secret, current, candidate, now)).toThrow(/invalid/);
+    }, publicKeyPem, current, candidate, now)).toThrow(/invalid/);
     expect(() => verifyCredentialFailoverCertificate(
-      certificate, "different-recovery-secret-that-is-long-enough",
-      current, candidate, now
+      certificate, otherPublicKeyPem, current, candidate, now
     )).toThrow(/signature is invalid/);
   });
 
@@ -72,8 +76,8 @@ describe("signed authority failover certificates", () => {
         promotedGeneration: 18,
         issuedAt: now - 1000,
         expiresAt: now - 1
-      }, secret, now - 1000),
-      secret, current, candidate, now
+      }, privateKeyPem, now - 1000),
+      publicKeyPem, current, candidate, now
     )).toThrow(/not currently valid/);
 
     expect(() => createCredentialFailoverCertificate({
@@ -85,7 +89,7 @@ describe("signed authority failover certificates", () => {
       promotedGeneration: 18,
       issuedAt: now,
       expiresAt: now + 3601
-    }, secret, now)).toThrow(/lifetime/);
+    }, privateKeyPem, now)).toThrow(/lifetime/);
   });
 
   it("requires exactly one monotonic epoch step and a distinct authority", () => {
@@ -96,7 +100,7 @@ describe("signed authority failover certificates", () => {
       previousEpoch: 4,
       newEpoch: 6,
       promotedGeneration: 18
-    }, secret, now)).toThrow(/increase by exactly one/);
+    }, privateKeyPem, now)).toThrow(/increase by exactly one/);
 
     expect(() => createCredentialFailoverCertificate({
       clusterId: current.clusterId,
@@ -105,13 +109,13 @@ describe("signed authority failover certificates", () => {
       previousEpoch: 4,
       newEpoch: 5,
       promotedGeneration: 18
-    }, secret, now)).toThrow(/different authority/);
+    }, privateKeyPem, now)).toThrow(/different authority/);
   });
 
   it("rejects a candidate whose stored generation differs from the signed generation", () => {
     expect(() => verifyCredentialFailoverCertificate(
       createCertificate(),
-      secret,
+      publicKeyPem,
       { ...current, generation: 17 },
       candidate,
       now
@@ -129,14 +133,14 @@ describe("signed authority failover certificates", () => {
     };
     expect(verifyCredentialFailoverCertificate(
       certificate,
-      secret,
+      publicKeyPem,
       { ...current, nodeId: "edge-02", generation: 7 },
       nextReplica,
       now
     ).newAuthorityNodeId).toBe("edge-01");
     expect(() => verifyCredentialFailoverCertificate(
       certificate,
-      secret,
+      publicKeyPem,
       current,
       { ...nextReplica, role: "authority" },
       now
@@ -146,7 +150,7 @@ describe("signed authority failover certificates", () => {
   it("rejects replay after the stored epoch has advanced", () => {
     expect(() => verifyCredentialFailoverCertificate(
       createCertificate(),
-      secret,
+      publicKeyPem,
       { ...current, authorityNodeId: "edge-01", authorityEpoch: 5, generation: 1 },
       { ...candidate, authorityEpoch: 6 },
       now
