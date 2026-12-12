@@ -147,6 +147,31 @@ describe("signed authority failover certificates", () => {
     )).toThrow(/identities/);
   });
 
+  it("allows the previous authority to step down as a fenced read-only replica", () => {
+    const oldAuthority: CredentialFailoverCurrentIdentity = {
+      clusterId: "omega-production",
+      nodeId: "vps-authority",
+      authorityNodeId: "vps-authority",
+      authorityEpoch: 4,
+      role: "authority",
+      generation: 22
+    };
+    const demoted: CredentialFailoverTargetIdentity = {
+      clusterId: "omega-production",
+      nodeId: "vps-authority",
+      authorityNodeId: "edge-01",
+      authorityEpoch: 5,
+      role: "replica"
+    };
+    expect(verifyCredentialFailoverCertificate(
+      createCertificate(),
+      publicKeyPem,
+      oldAuthority,
+      demoted,
+      now
+    ).newAuthorityNodeId).toBe("edge-01");
+  });
+
   it("rejects replay after the stored epoch has advanced", () => {
     expect(() => verifyCredentialFailoverCertificate(
       createCertificate(),
