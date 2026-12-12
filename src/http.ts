@@ -44,9 +44,9 @@ async function main(): Promise<void> {
           ...(config.replication.failoverCertificate === undefined
             ? {}
             : { failoverCertificate: config.replication.failoverCertificate }),
-          ...(config.replication.failoverSecret === undefined
+          ...(config.replication.failoverPublicKey === undefined
             ? {}
-            : { failoverSecret: config.replication.failoverSecret })
+            : { failoverPublicKey: config.replication.failoverPublicKey })
         }
   );
 
