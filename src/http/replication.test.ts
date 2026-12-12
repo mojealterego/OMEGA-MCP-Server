@@ -62,6 +62,7 @@ function createSnapshot(overrides: Partial<{
   return createCredentialReplicationSnapshot({
     clusterId: overrides.clusterId ?? identity.clusterId,
     authorityNodeId: overrides.authorityNodeId ?? identity.authorityNodeId,
+    authorityEpoch: identity.authorityEpoch,
     targetNodeId: overrides.targetNodeId ?? identity.nodeId,
     generation: overrides.generation ?? 7,
     credentials: credentials(),
