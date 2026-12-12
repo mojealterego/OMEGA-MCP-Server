@@ -125,6 +125,8 @@ async function main(): Promise<void> {
     );
     process.stderr.write(
       "Credential node role: " + config.replication.role +
+      "; authority " + (config.replication.authorityNodeId ?? "standalone") +
+      "; epoch " + credentialStore.getAuthorityEpoch() +
       "; generation " + credentialStore.getGeneration() + ".\n"
     );
 
