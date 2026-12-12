@@ -9,8 +9,12 @@ import {
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseClientCredentials, type ClientCredential, type OmegaHttpScope } from "./clients.js";
+import {
+  verifyCredentialFailoverCertificate,
+  type CredentialFailoverCertificate
+} from "./failover.js";
 
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 const MAX_CREDENTIALS = 64;
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$/;
 const HEX_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
@@ -56,6 +60,9 @@ export interface CredentialStoreOptions {
   readonly clusterId?: string;
   readonly nodeId?: string;
   readonly authorityNodeId?: string;
+  readonly authorityEpoch?: number;
+  readonly failoverCertificate?: CredentialFailoverCertificate;
+  readonly failoverSecret?: string;
 }
 
 interface DurableStoreIdentity {
@@ -63,6 +70,7 @@ interface DurableStoreIdentity {
   readonly clusterId?: string;
   readonly nodeId?: string;
   readonly authorityNodeId?: string;
+  readonly authorityEpoch?: number;
 }
 
 export type ReplicatedSnapshotResult = "applied" | "unchanged";
@@ -239,7 +247,8 @@ export class CredentialStore implements CredentialManagementPort {
     const hasReplicationIdentity =
       options.clusterId !== undefined ||
       options.nodeId !== undefined ||
-      options.authorityNodeId !== undefined;
+      options.authorityNodeId !== undefined ||
+      options.authorityEpoch !== undefined;
 
     let storeIdentity: DurableStoreIdentity;
     if (role === "standalone") {
@@ -251,10 +260,12 @@ export class CredentialStore implements CredentialManagementPort {
       const clusterId = options.clusterId;
       const nodeId = options.nodeId;
       const authorityNodeId = options.authorityNodeId;
+      const authorityEpoch = options.authorityEpoch ?? 0;
       if (
         clusterId === undefined || !nodePattern.test(clusterId) ||
         nodeId === undefined || !nodePattern.test(nodeId) ||
-        authorityNodeId === undefined || !nodePattern.test(authorityNodeId)
+        authorityNodeId === undefined || !nodePattern.test(authorityNodeId) ||
+        !boundedInteger(authorityEpoch, 0, Number.MAX_SAFE_INTEGER)
       ) {
         throw new Error("Authority and replica stores require a complete cluster/node identity");
       }
@@ -264,7 +275,7 @@ export class CredentialStore implements CredentialManagementPort {
       ) {
         throw new Error("Credential store role conflicts with its authority/node identity");
       }
-      storeIdentity = Object.freeze({ role, clusterId, nodeId, authorityNodeId });
+      storeIdentity = Object.freeze({ role, clusterId, nodeId, authorityNodeId, authorityEpoch });
     }
 
     const absolutePath = resolve(statePath);
@@ -314,13 +325,16 @@ export class CredentialStore implements CredentialManagementPort {
             "role",
             "clusterId",
             "nodeId",
-            "authorityNodeId"
+            "authorityNodeId",
+            "authorityEpoch"
           ].includes(key)) ||
-          (parsed.version !== 1 && parsed.version !== STATE_VERSION) ||
+          (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== STATE_VERSION) ||
           !boundedInteger(parsed.generation, 0, Number.MAX_SAFE_INTEGER) ||
           !Array.isArray(parsed.credentials) ||
           (parsed.replicationLeaseExpiresAt !== undefined &&
             !boundedInteger(parsed.replicationLeaseExpiresAt, 0, 4_102_444_800)) ||
+          (parsed.authorityEpoch !== undefined &&
+            !boundedInteger(parsed.authorityEpoch, 0, Number.MAX_SAFE_INTEGER)) ||
           (parsed.role !== undefined &&
             parsed.role !== "standalone" &&
             parsed.role !== "authority" &&
@@ -329,24 +343,60 @@ export class CredentialStore implements CredentialManagementPort {
           throw new Error("Credential state file has an invalid schema");
         }
         const persistedRole = parsed.role ?? "standalone";
+        const persistedEpoch = parsed.authorityEpoch ?? 0;
         const isSafeStandaloneUpgrade =
           persistedRole === "standalone" &&
           role === "authority" &&
           parsed.clusterId === undefined &&
           parsed.nodeId === undefined &&
           parsed.authorityNodeId === undefined &&
+          persistedEpoch === 0 &&
           (parsed.replicationLeaseExpiresAt === undefined || parsed.replicationLeaseExpiresAt === 0);
 
-        if (persistedRole !== role && !isSafeStandaloneUpgrade) {
+        let verifiedFailover: CredentialFailoverCertificate | undefined;
+        if (
+          persistedRole === "replica" &&
+          role !== "standalone" &&
+          options.failoverCertificate !== undefined &&
+          options.failoverSecret !== undefined &&
+          typeof parsed.clusterId === "string" &&
+          typeof parsed.nodeId === "string" &&
+          typeof parsed.authorityNodeId === "string"
+        ) {
+          verifiedFailover = verifyCredentialFailoverCertificate(
+            options.failoverCertificate,
+            options.failoverSecret,
+            {
+              clusterId: parsed.clusterId,
+              nodeId: parsed.nodeId,
+              authorityNodeId: parsed.authorityNodeId,
+              authorityEpoch: persistedEpoch,
+              role: "replica",
+              generation: parsed.generation
+            },
+            {
+              clusterId: storeIdentity.clusterId as string,
+              nodeId: storeIdentity.nodeId as string,
+              authorityNodeId: storeIdentity.authorityNodeId as string,
+              authorityEpoch: storeIdentity.authorityEpoch as number,
+              role: role as "authority" | "replica"
+            },
+            nowEpochSeconds
+          );
+        }
+        const isFailoverTransition = verifiedFailover !== undefined;
+
+        if (persistedRole !== role && !isSafeStandaloneUpgrade && !isFailoverTransition) {
           throw new Error("Credential store role mismatch; refuse to reuse a store owned by another node role");
         }
 
         if (role === "authority" || role === "replica") {
-          if (!isSafeStandaloneUpgrade) {
+          if (!isSafeStandaloneUpgrade && !isFailoverTransition) {
             if (
               parsed.clusterId !== storeIdentity.clusterId ||
               parsed.nodeId !== storeIdentity.nodeId ||
-              parsed.authorityNodeId !== storeIdentity.authorityNodeId
+              parsed.authorityNodeId !== storeIdentity.authorityNodeId ||
+              persistedEpoch !== storeIdentity.authorityEpoch
             ) {
               throw new Error("Credential store cluster/node identity mismatch");
             }
@@ -359,19 +409,41 @@ export class CredentialStore implements CredentialManagementPort {
           throw new Error("Standalone process cannot open a cluster-bound credential store");
         }
 
-        if (role === "replica" && parsed.credentials.length === 0) {
-          credentials = Object.freeze([]);
-        } else {
-          credentials = validateCredentialSet(
-            parsed.credentials,
-            nowEpochSeconds,
-            role !== "replica"
+        if (isFailoverTransition) {
+          if (role === "authority") {
+            if (parsed.generation !== verifiedFailover?.promotedGeneration) {
+              throw new Error("Candidate generation changed during authority promotion");
+            }
+            credentials = validateCredentialSet(parsed.credentials, nowEpochSeconds);
+            generation = 1;
+          } else {
+            credentials = Object.freeze([]);
+            generation = 0;
+          }
+          replicationLeaseExpiresAt = 0;
+          await CredentialStore.persistState(
+            absolutePath,
+            credentials,
+            generation,
+            replicationLeaseExpiresAt,
+            storeIdentity
           );
+        } else {
+          if (role === "replica" && parsed.credentials.length === 0) {
+            credentials = Object.freeze([]);
+          } else {
+            credentials = validateCredentialSet(
+              parsed.credentials,
+              nowEpochSeconds,
+              role !== "replica"
+            );
+          }
+          generation = parsed.generation;
+          replicationLeaseExpiresAt = parsed.replicationLeaseExpiresAt ?? 0;
         }
-        generation = parsed.generation;
-        replicationLeaseExpiresAt = parsed.replicationLeaseExpiresAt ?? 0;
         const needsStoreIdentityMigration =
           parsed.role === undefined ||
+          parsed.version !== STATE_VERSION ||
           isSafeStandaloneUpgrade;
         const needsScopeMigration = parsed.credentials.some(
           entry => isRecord(entry) &&
@@ -391,7 +463,7 @@ export class CredentialStore implements CredentialManagementPort {
             storeIdentity
           );
           generation = migratedGeneration;
-        } else if (parsed.version === 1 || needsStoreIdentityMigration) {
+        } else if (needsStoreIdentityMigration) {
           await CredentialStore.persistState(
             absolutePath,
             credentials,
@@ -402,6 +474,9 @@ export class CredentialStore implements CredentialManagementPort {
         }
       } catch (error) {
         if (isRecord(error) && error.code === "ENOENT") {
+          if (role !== "standalone" && storeIdentity.authorityEpoch !== 0) {
+            throw new Error("A node cannot bootstrap directly into a non-zero authority epoch without its prior durable replica state");
+          }
           if (role === "replica") {
             credentials = Object.freeze([]);
             replicationLeaseExpiresAt = 0;
