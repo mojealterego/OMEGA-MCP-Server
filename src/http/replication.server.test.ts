@@ -27,6 +27,7 @@ const identity: CredentialReplicationIdentity = {
   clusterId: "omega-production",
   nodeId: "edge-01",
   authorityNodeId: "vps-authority",
+  authorityEpoch: 0,
   leaseSeconds: 45
 };
 
@@ -107,6 +108,7 @@ describe("credential replication HTTP boundary", () => {
     const snapshot = createCredentialReplicationSnapshot({
       clusterId: identity.clusterId,
       authorityNodeId: identity.authorityNodeId,
+        authorityEpoch: identity.authorityEpoch,
       targetNodeId: identity.nodeId,
       generation: 0,
       credentials,
@@ -126,6 +128,7 @@ describe("credential replication HTTP boundary", () => {
         clusterId: identity.clusterId,
         nodeId: identity.nodeId,
         authorityNodeId: identity.authorityNodeId,
+        authorityEpoch: identity.authorityEpoch,
         signingSecret: authoritySecret,
         leaseSeconds: identity.leaseSeconds,
         peers: []
@@ -200,7 +203,7 @@ describe("credential replication HTTP boundary", () => {
       authorityNodeId: identity.authorityNodeId
     });
     const expiresAt = Math.floor(Date.now() / 1000) + 60;
-    await store.applyReplicatedSnapshot(authorityCredentials(), 0, expiresAt);
+    await store.applyReplicatedSnapshot(authorityCredentials(), 0, identity.authorityEpoch, expiresAt);
 
     let mcpHandlerCalls = 0;
     const config: HttpRuntimeConfig = {
@@ -214,6 +217,7 @@ describe("credential replication HTTP boundary", () => {
         clusterId: identity.clusterId,
         nodeId: identity.nodeId,
         authorityNodeId: identity.authorityNodeId,
+        authorityEpoch: identity.authorityEpoch,
         signingSecret: authoritySecret,
         leaseSeconds: identity.leaseSeconds,
         peers: []
@@ -274,6 +278,7 @@ describe("credential replication HTTP boundary", () => {
     const snapshot = createCredentialReplicationSnapshot({
       clusterId: identity.clusterId,
       authorityNodeId: identity.authorityNodeId,
+        authorityEpoch: identity.authorityEpoch,
       targetNodeId: identity.nodeId,
       generation: 0,
       credentials,
@@ -291,6 +296,7 @@ describe("credential replication HTTP boundary", () => {
         clusterId: identity.clusterId,
         nodeId: identity.nodeId,
         authorityNodeId: identity.authorityNodeId,
+        authorityEpoch: identity.authorityEpoch,
         signingSecret: authoritySecret,
         leaseSeconds: identity.leaseSeconds,
         peers: []
