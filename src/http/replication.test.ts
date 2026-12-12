@@ -42,6 +42,7 @@ const identity: CredentialReplicationIdentity = {
   clusterId: "omega-production",
   nodeId: "edge-01",
   authorityNodeId: "vps-authority",
+  authorityEpoch: 0,
   leaseSeconds: 45
 };
 
@@ -126,6 +127,7 @@ describe("credential replication protocol", () => {
       clusterId: identity.clusterId,
       nodeId: peer.nodeId,
       authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
       generation: 7,
       status: "applied"
     }, peer.secret, now);
@@ -143,6 +145,26 @@ describe("credential replication protocol", () => {
     )).toThrow(/acknowledgement failed verification/);
   });
 
+  it("rejects a snapshot and acknowledgement from a fenced authority epoch", () => {
+    const oldSnapshot = createSnapshot();
+    const nextIdentity = { ...identity, authorityEpoch: identity.authorityEpoch + 1 };
+    expect(() => verifyCredentialReplicationSnapshot(
+      oldSnapshot, nextIdentity, authoritySecret, now
+    )).toThrow(/epoch mismatch/);
+
+    const oldAck = createCredentialReplicationAck({
+      clusterId: identity.clusterId,
+      nodeId: peer.nodeId,
+      authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
+      generation: 7,
+      status: "applied"
+    }, peer.secret, now);
+    expect(() => verifyCredentialReplicationAck(
+      oldAck, peer, nextIdentity, 7, now
+    )).toThrow(/acknowledgement failed verification/);
+  });
+
   it("resynchronizes a newer generation after an in-flight publish", async () => {
     let firstStartedResolve: (() => void) | undefined;
     let secondStartedResolve: ((generation: number) => void) | undefined;
@@ -156,6 +178,7 @@ describe("credential replication protocol", () => {
         clusterId: identity.clusterId,
         nodeId: identity.authorityNodeId,
         authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
         leaseSeconds: identity.leaseSeconds
       },
       [peer],
@@ -174,6 +197,7 @@ describe("credential replication protocol", () => {
             clusterId: identity.clusterId,
             nodeId: peer.nodeId,
             authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
             generation: snapshot.generation,
             status: "applied"
           }, peer.secret);
@@ -235,6 +259,7 @@ describe("credential replication protocol", () => {
         clusterId: identity.clusterId,
         nodeId: identity.authorityNodeId,
         authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
         leaseSeconds: identity.leaseSeconds
       },
       [peer],
@@ -249,6 +274,7 @@ describe("credential replication protocol", () => {
             clusterId: identity.clusterId,
             nodeId: peer.nodeId,
             authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
             generation: snapshot.generation,
             status: "applied"
           }, peer.secret);
@@ -291,6 +317,7 @@ describe("credential replication protocol", () => {
         clusterId: identity.clusterId,
         nodeId: identity.authorityNodeId,
         authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
         leaseSeconds: identity.leaseSeconds
       },
       peers,
@@ -305,6 +332,7 @@ describe("credential replication protocol", () => {
             clusterId: identity.clusterId,
             nodeId: peer.nodeId,
             authorityNodeId: identity.authorityNodeId,
+      authorityEpoch: identity.authorityEpoch,
             generation: snapshot.generation,
             status: "applied"
           }, peer.secret);
