@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ClientCredential } from "./clients.js";
 import type { CredentialStore } from "./credential-store.js";
 
-const ENVELOPE_VERSION = 1;
+const ENVELOPE_VERSION = 2;
 const MAX_CREDENTIALS = 64;
 const MAX_REPLICATION_BODY_BYTES = 256 * 1024;
 const MAX_ACK_BODY_BYTES = 8 * 1024;
@@ -21,6 +21,7 @@ export interface CredentialReplicationIdentity {
   readonly clusterId: string;
   readonly nodeId: string;
   readonly authorityNodeId: string;
+  readonly authorityEpoch: number;
   readonly leaseSeconds: number;
 }
 
@@ -36,9 +37,10 @@ export interface CredentialReplicationPeer {
 }
 
 export interface CredentialReplicationSnapshot {
-  readonly version: 1;
+  readonly version: 2;
   readonly clusterId: string;
   readonly authorityNodeId: string;
+  readonly authorityEpoch: number;
   readonly targetNodeId: string;
   readonly generation: number;
   readonly issuedAt: number;
@@ -48,10 +50,11 @@ export interface CredentialReplicationSnapshot {
 }
 
 export interface CredentialReplicationAck {
-  readonly version: 1;
+  readonly version: 2;
   readonly clusterId: string;
   readonly nodeId: string;
   readonly authorityNodeId: string;
+  readonly authorityEpoch: number;
   readonly generation: number;
   readonly status: "applied" | "unchanged";
   readonly issuedAt: number;
@@ -223,9 +226,10 @@ function canonicalCredentials(input: unknown): readonly ClientCredential[] {
 }
 
 function snapshotPayload(input: {
-  readonly version: 1;
+  readonly version: 2;
   readonly clusterId: string;
   readonly authorityNodeId: string;
+  readonly authorityEpoch: number;
   readonly targetNodeId: string;
   readonly generation: number;
   readonly issuedAt: number;
@@ -236,6 +240,7 @@ function snapshotPayload(input: {
     version: input.version,
     clusterId: input.clusterId,
     authorityNodeId: input.authorityNodeId,
+    authorityEpoch: input.authorityEpoch,
     targetNodeId: input.targetNodeId,
     generation: input.generation,
     issuedAt: input.issuedAt,
@@ -259,6 +264,7 @@ export function createCredentialReplicationSnapshot(
   input: {
     readonly clusterId: string;
     readonly authorityNodeId: string;
+    readonly authorityEpoch: number;
     readonly targetNodeId: string;
     readonly generation: number;
     readonly credentials: readonly ClientCredential[];
@@ -270,6 +276,9 @@ export function createCredentialReplicationSnapshot(
   const clusterId = requireIdentifier(input.clusterId, "cluster ID");
   const authorityNodeId = requireIdentifier(input.authorityNodeId, "authority node ID");
   const targetNodeId = requireIdentifier(input.targetNodeId, "target node ID");
+  if (!boundedInteger(input.authorityEpoch, 0, Number.MAX_SAFE_INTEGER)) {
+    throw new CredentialReplicationProtocolError(400, "Invalid authority epoch");
+  }
   if (!boundedInteger(input.generation, 0, Number.MAX_SAFE_INTEGER)) {
     throw new CredentialReplicationProtocolError(400, "Invalid credential generation");
   }
@@ -279,9 +288,10 @@ export function createCredentialReplicationSnapshot(
 
   const credentials = canonicalCredentials(input.credentials);
   const payload = {
-    version: ENVELOPE_VERSION as 1,
+    version: ENVELOPE_VERSION as 2,
     clusterId,
     authorityNodeId,
+    authorityEpoch: input.authorityEpoch,
     targetNodeId,
     generation: input.generation,
     issuedAt: nowEpochSeconds,
@@ -307,6 +317,7 @@ export function verifyCredentialReplicationSnapshot(
     "version",
     "clusterId",
     "authorityNodeId",
+    "authorityEpoch",
     "targetNodeId",
     "generation",
     "issuedAt",
@@ -328,8 +339,13 @@ export function verifyCredentialReplicationSnapshot(
   const authorityNodeId = requireIdentifier(input.authorityNodeId, "authority node ID");
   const targetNodeId = requireIdentifier(input.targetNodeId, "target node ID");
 
-  if (clusterId !== identity.clusterId || authorityNodeId !== identity.authorityNodeId) {
-    throw new CredentialReplicationProtocolError(403, "Replication cluster or authority mismatch");
+  if (clusterId !== identity.clusterId ||
+      authorityNodeId !== identity.authorityNodeId ||
+      input.authorityEpoch !== identity.authorityEpoch) {
+    throw new CredentialReplicationProtocolError(403, "Replication cluster, authority or epoch mismatch");
+  }
+  if (!boundedInteger(input.authorityEpoch, 0, Number.MAX_SAFE_INTEGER)) {
+    throw new CredentialReplicationProtocolError(400, "Invalid authority epoch");
   }
   if (targetNodeId !== identity.nodeId) {
     throw new CredentialReplicationProtocolError(403, "Replication target mismatch");
@@ -354,9 +370,10 @@ export function verifyCredentialReplicationSnapshot(
 
   const credentials = canonicalCredentials(input.credentials);
   const payload = {
-    version: ENVELOPE_VERSION as 1,
+    version: ENVELOPE_VERSION as 2,
     clusterId,
     authorityNodeId,
+    authorityEpoch: input.authorityEpoch as number,
     targetNodeId,
     generation: input.generation,
     issuedAt: input.issuedAt,
@@ -379,6 +396,7 @@ function ackPayload(input: Omit<CredentialReplicationAck, "signature">): string 
     clusterId: input.clusterId,
     nodeId: input.nodeId,
     authorityNodeId: input.authorityNodeId,
+    authorityEpoch: input.authorityEpoch,
     generation: input.generation,
     status: input.status,
     issuedAt: input.issuedAt
@@ -390,6 +408,7 @@ export function createCredentialReplicationAck(
     readonly clusterId: string;
     readonly nodeId: string;
     readonly authorityNodeId: string;
+    readonly authorityEpoch: number;
     readonly generation: number;
     readonly status: "applied" | "unchanged";
   },
@@ -401,6 +420,7 @@ export function createCredentialReplicationAck(
     clusterId: requireIdentifier(input.clusterId, "cluster ID"),
     nodeId: requireIdentifier(input.nodeId, "node ID"),
     authorityNodeId: requireIdentifier(input.authorityNodeId, "authority node ID"),
+    authorityEpoch: input.authorityEpoch,
     generation: input.generation,
     status: input.status,
     issuedAt: nowEpochSeconds
@@ -411,7 +431,7 @@ export function createCredentialReplicationAck(
 export function verifyCredentialReplicationAck(
   input: unknown,
   peer: CredentialReplicationPeer,
-  identity: Pick<CredentialReplicationIdentity, "clusterId" | "authorityNodeId">,
+  identity: Pick<CredentialReplicationIdentity, "clusterId" | "authorityNodeId" | "authorityEpoch">,
   generation: number,
   nowEpochSeconds = Math.floor(Date.now() / 1000)
 ): CredentialReplicationAck {
@@ -423,6 +443,7 @@ export function verifyCredentialReplicationAck(
     "clusterId",
     "nodeId",
     "authorityNodeId",
+    "authorityEpoch",
     "generation",
     "status",
     "issuedAt",
@@ -451,6 +472,7 @@ export function verifyCredentialReplicationAck(
     clusterId: requireIdentifier(input.clusterId, "ack cluster ID"),
     nodeId: requireIdentifier(input.nodeId, "ack node ID"),
     authorityNodeId: requireIdentifier(input.authorityNodeId, "ack authority node ID"),
+    authorityEpoch: input.authorityEpoch as number,
     generation: ackGeneration,
     status: ackStatus,
     issuedAt: ackIssuedAt
@@ -459,6 +481,7 @@ export function verifyCredentialReplicationAck(
     payload.clusterId !== identity.clusterId ||
     payload.nodeId !== peer.nodeId ||
     payload.authorityNodeId !== identity.authorityNodeId ||
+    payload.authorityEpoch !== identity.authorityEpoch ||
     payload.generation !== generation ||
     (payload.status !== "applied" && payload.status !== "unchanged") ||
     !boundedInteger(payload.issuedAt, nowEpochSeconds - 60, nowEpochSeconds + 30) ||
@@ -549,12 +572,14 @@ export function createCredentialReplicationHttpHandler(
       const status = await store.applyReplicatedSnapshot(
         envelope.credentials,
         envelope.generation,
+        envelope.authorityEpoch,
         envelope.expiresAt
       );
       const ack = createCredentialReplicationAck({
         clusterId: config.identity.clusterId,
         nodeId: config.identity.nodeId,
         authorityNodeId: config.identity.authorityNodeId,
+        authorityEpoch: config.identity.authorityEpoch,
         generation: envelope.generation,
         status
       }, config.secret);
@@ -735,6 +760,7 @@ export class CredentialReplicationPublisher {
         const snapshot = createCredentialReplicationSnapshot({
           clusterId: this.identity.clusterId,
           authorityNodeId: this.identity.authorityNodeId,
+          authorityEpoch: this.identity.authorityEpoch,
           targetNodeId: peer.nodeId,
           generation,
           credentials,
