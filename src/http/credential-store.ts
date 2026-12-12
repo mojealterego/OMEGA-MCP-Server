@@ -349,6 +349,7 @@ export class CredentialStore implements CredentialManagementPort {
         const isSafeStandaloneUpgrade =
           persistedRole === "standalone" &&
           role === "authority" &&
+          storeIdentity.authorityEpoch === 0 &&
           parsed.clusterId === undefined &&
           parsed.nodeId === undefined &&
           parsed.authorityNodeId === undefined &&
