@@ -359,6 +359,11 @@ export class CredentialStore implements CredentialManagementPort {
         if (
           persistedRole === "replica" &&
           role !== "standalone" &&
+          (persistedRole !== role ||
+            parsed.clusterId !== storeIdentity.clusterId ||
+            parsed.nodeId !== storeIdentity.nodeId ||
+            parsed.authorityNodeId !== storeIdentity.authorityNodeId ||
+            persistedEpoch !== storeIdentity.authorityEpoch) &&
           options.failoverCertificate !== undefined &&
           options.failoverPublicKey !== undefined &&
           typeof parsed.clusterId === "string" &&
