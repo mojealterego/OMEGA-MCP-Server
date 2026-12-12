@@ -379,7 +379,7 @@ export class CredentialStore implements CredentialManagementPort {
               nodeId: parsed.nodeId,
               authorityNodeId: parsed.authorityNodeId,
               authorityEpoch: persistedEpoch,
-              role: "replica",
+              role: persistedRole,
               generation: parsed.generation
             },
             {
