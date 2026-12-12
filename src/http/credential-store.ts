@@ -537,6 +537,10 @@ export class CredentialStore implements CredentialManagementPort {
     return this.generation;
   }
 
+  getAuthorityEpoch(): number {
+    return this.storeIdentity.authorityEpoch ?? 0;
+  }
+
   getReplicationSnapshot(): {
     readonly generation: number;
     readonly credentials: readonly ClientCredential[];
@@ -662,6 +666,7 @@ export class CredentialStore implements CredentialManagementPort {
   async applyReplicatedSnapshot(
     credentialsInput: unknown,
     generation: number,
+    authorityEpoch: number,
     leaseExpiresAt: number
   ): Promise<ReplicatedSnapshotResult> {
     return this.enqueue(async () => {
@@ -671,6 +676,10 @@ export class CredentialStore implements CredentialManagementPort {
       }
       if (!boundedInteger(generation, 0, Number.MAX_SAFE_INTEGER)) {
         throw new Error("Replicated credential generation is invalid");
+      }
+      if (!boundedInteger(authorityEpoch, 0, Number.MAX_SAFE_INTEGER) ||
+          authorityEpoch !== (this.storeIdentity.authorityEpoch ?? 0)) {
+        throw new Error("Stale or unexpected authority epoch in credential snapshot");
       }
       const now = Math.floor(Date.now() / 1000);
       if (
