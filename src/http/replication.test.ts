@@ -333,7 +333,7 @@ describe("credential replication protocol", () => {
     expect(health.configuredPeers).toBe(2);
     expect(health.syncedPeers).toBe(1);
     expect(health.pendingPeers).toBe(1);
-    expect(health.lastSyncAt).toBeDefined();
+    expect(health.lastSyncAtMs).toBeDefined();
     expect(health.lastDurationMs).toBeDefined();
     expect(health.peers).toEqual([
       expect.objectContaining({
