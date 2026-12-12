@@ -119,8 +119,8 @@ export function loadHttpConfig(
   const failoverCertificateRaw = env.OMEGA_CREDENTIAL_FAILOVER_CERT_JSON?.trim() || "";
   const failoverPublicKey = env.OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY?.trim() || "";
   let failoverCertificate: CredentialFailoverCertificate | undefined;
-  if ((failoverCertificateRaw.length > 0) !== (failoverPublicKey.length > 0)) {
-    throw new Error("Failover certificate and OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY must be configured together");
+  if (failoverCertificateRaw.length > 0 && failoverPublicKey.length === 0) {
+    throw new Error("OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY is required when a failover certificate is configured");
   }
   if (failoverPublicKey.length > 0 && Buffer.byteLength(failoverPublicKey, "utf8") > 16 * 1024) {
     throw new Error("OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY exceeds 16 KiB");
