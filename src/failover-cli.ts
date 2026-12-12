@@ -1,4 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { createCredentialFailoverCertificate } from "./http/failover.js";
 
 function argumentsMap(argv: readonly string[]): Map<string, string> {
@@ -35,11 +36,17 @@ try {
   if (keyPath.trim() === "" || keyPath.length > 4096) {
     throw new Error("Set OMEGA_CREDENTIAL_FAILOVER_PRIVATE_KEY_PATH to a protected offline Ed25519 private-key file");
   }
-  const keyStat = await lstat(keyPath);
-  if (!keyStat.isFile() || keyStat.isSymbolicLink() || (keyStat.mode & 0o077) !== 0 || keyStat.size > 16 * 1024) {
-    throw new Error("Failover private-key file must be a regular file, mode 0600 or stricter, at most 16 KiB");
+  const keyHandle = await open(keyPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let privateKeyPem: string;
+  try {
+    const keyStat = await keyHandle.stat();
+    if (!keyStat.isFile() || (keyStat.mode & 0o077) !== 0 || keyStat.size > 16 * 1024) {
+      throw new Error("Failover private-key file must be a regular file, mode 0600 or stricter, at most 16 KiB");
+    }
+    privateKeyPem = await keyHandle.readFile("utf8");
+  } finally {
+    await keyHandle.close();
   }
-  const privateKeyPem = await readFile(keyPath, "utf8");
   const args = argumentsMap(process.argv.slice(2));
   const allowed = new Set([
     "cluster", "previous-authority", "new-authority",
