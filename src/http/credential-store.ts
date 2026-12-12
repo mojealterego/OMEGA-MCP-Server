@@ -455,7 +455,7 @@ export class CredentialStore implements CredentialManagementPort {
           parsed.role === undefined ||
           parsed.version !== STATE_VERSION ||
           isSafeStandaloneUpgrade;
-        const needsScopeMigration = parsed.credentials.some(
+        const needsScopeMigration = !isFailoverTransition && parsed.credentials.some(
           entry => isRecord(entry) &&
             Array.isArray(entry.scopes) &&
             !entry.scopes.includes("mcp.invoke")
