@@ -12,7 +12,7 @@ export interface HttpReplicationConfig {
   readonly leaseSeconds: number;
   readonly authorityEpoch: number;
   readonly failoverCertificate?: CredentialFailoverCertificate;
-  readonly failoverSecret?: string;
+  readonly failoverPublicKey?: string;
   readonly clusterId?: string;
   readonly nodeId?: string;
   readonly authorityNodeId?: string;
@@ -117,14 +117,13 @@ export function loadHttpConfig(
     Number.MAX_SAFE_INTEGER
   );
   const failoverCertificateRaw = env.OMEGA_CREDENTIAL_FAILOVER_CERT_JSON?.trim() || "";
-  const failoverSecret = env.OMEGA_CREDENTIAL_FAILOVER_SECRET?.trim() || "";
+  const failoverPublicKey = env.OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY?.trim() || "";
   let failoverCertificate: CredentialFailoverCertificate | undefined;
-  if ((failoverCertificateRaw.length > 0) !== (failoverSecret.length > 0)) {
-    throw new Error("Failover certificate and OMEGA_CREDENTIAL_FAILOVER_SECRET must be configured together");
+  if ((failoverCertificateRaw.length > 0) !== (failoverPublicKey.length > 0)) {
+    throw new Error("Failover certificate and OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY must be configured together");
   }
-  if (failoverSecret.length > 0 && (Buffer.byteLength(failoverSecret, "utf8") < 32 ||
-      Buffer.byteLength(failoverSecret, "utf8") > 4096)) {
-    throw new Error("OMEGA_CREDENTIAL_FAILOVER_SECRET must contain 32–4096 UTF-8 bytes");
+  if (failoverPublicKey.length > 0 && Buffer.byteLength(failoverPublicKey, "utf8") > 16 * 1024) {
+    throw new Error("OMEGA_CREDENTIAL_FAILOVER_PUBLIC_KEY exceeds 16 KiB");
   }
   if (failoverCertificateRaw.length > 0) {
     if (Buffer.byteLength(failoverCertificateRaw, "utf8") > 16 * 1024) {
@@ -162,7 +161,7 @@ export function loadHttpConfig(
       signingSecret.length > 0 ||
       authorityEpoch !== 0 ||
       failoverCertificateRaw.length > 0 ||
-      failoverSecret.length > 0
+      failoverPublicKey.length > 0
     ) {
       throw new Error("Replication identity and secrets require authority or replica role");
     }
@@ -263,7 +262,7 @@ export function loadHttpConfig(
     leaseSeconds,
     authorityEpoch,
     ...(failoverCertificate === undefined ? {} : { failoverCertificate }),
-    ...(failoverSecret.length === 0 ? {} : { failoverSecret }),
+    ...(failoverPublicKey.length === 0 ? {} : { failoverPublicKey }),
     ...(role === "standalone" ? {} : {
       clusterId: clusterIdRaw,
       nodeId: nodeIdRaw,
