@@ -358,7 +358,7 @@ export class CredentialStore implements CredentialManagementPort {
 
         let verifiedFailover: CredentialFailoverCertificate | undefined;
         if (
-          persistedRole === "replica" &&
+          (persistedRole === "replica" || persistedRole === "authority") &&
           role !== "standalone" &&
           (persistedRole !== role ||
             parsed.clusterId !== storeIdentity.clusterId ||
