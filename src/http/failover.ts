@@ -89,6 +89,13 @@ function privateKeyFromPem(pem: string): KeyObject {
 }
 
 function publicKeyFromPem(pem: string): KeyObject {
+  if (
+    Buffer.byteLength(pem, "utf8") > 16 * 1024 ||
+    !pem.includes("-----BEGIN PUBLIC KEY-----") ||
+    pem.includes("PRIVATE KEY")
+  ) {
+    throw new CredentialFailoverError("Failover verification key must be a public PEM, never private key material");
+  }
   try {
     const key = createPublicKey(pem);
     if (key.asymmetricKeyType !== "ed25519") {
