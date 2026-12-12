@@ -212,6 +212,8 @@ describe("credential management through MCP Streamable HTTP", () => {
       arguments: {}
     }));
     expect(initialList.generation).toBe(0);
+    expect(initialList.role).toBe("standalone");
+    expect(initialList.authorityEpoch).toBe(0);
     expect(JSON.stringify(initialList)).not.toContain(adminToken);
     expect(JSON.stringify(initialList)).not.toContain("tokenDigest");
 
