@@ -42,7 +42,7 @@ export interface CredentialFailoverCurrentIdentity {
   readonly nodeId: string;
   readonly authorityNodeId: string;
   readonly authorityEpoch: number;
-  readonly role: "replica";
+  readonly role: "authority" | "replica";
   readonly generation: number;
 }
 
@@ -230,8 +230,8 @@ export function verifyCredentialFailoverCertificate(
       certificate.clusterId !== target.clusterId ||
       certificate.previousAuthorityNodeId !== current.authorityNodeId ||
       certificate.previousEpoch !== current.authorityEpoch ||
-      current.role !== "replica" ||
       current.nodeId !== target.nodeId ||
+      (current.role === "authority" && current.nodeId !== certificate.previousAuthorityNodeId) ||
       certificate.newAuthorityNodeId !== target.authorityNodeId ||
       certificate.newEpoch !== target.authorityEpoch ||
       (target.nodeId === certificate.newAuthorityNodeId && target.role !== "authority") ||
