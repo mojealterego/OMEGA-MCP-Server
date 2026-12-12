@@ -91,6 +91,12 @@ export function createOmegaMcpServer(
         return {
           content: [{ type: "text", text: JSON.stringify({
             generation: credentialManagerPort.getGeneration(),
+            ...(credentialManagerPort.getRole === undefined ? {} : {
+              role: credentialManagerPort.getRole()
+            }),
+            ...(credentialManagerPort.getAuthorityEpoch === undefined ? {} : {
+              authorityEpoch: credentialManagerPort.getAuthorityEpoch()
+            }),
             credentials: credentialManagerPort.list().map(item => ({
               ...item,
               status: item.expiresAt > Math.floor(Date.now() / 1000) ? "active" : "expired"
