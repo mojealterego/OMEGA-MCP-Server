@@ -228,6 +228,54 @@ describe("credential replication protocol", () => {
     expect(cancelled).toBe(true);
   });
 
+  it("clears consecutive failures after a replica recovers", async () => {
+    let attempts = 0;
+    const publisher = new CredentialReplicationPublisher(
+      {
+        clusterId: identity.clusterId,
+        nodeId: identity.authorityNodeId,
+        authorityNodeId: identity.authorityNodeId,
+        leaseSeconds: identity.leaseSeconds
+      },
+      [peer],
+      {
+        getReplicationSnapshot: () => ({ generation: 9, credentials: credentials() })
+      },
+      {
+        send: async (_url, snapshot) => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("simulated temporary partition");
+          return createCredentialReplicationAck({
+            clusterId: identity.clusterId,
+            nodeId: peer.nodeId,
+            authorityNodeId: identity.authorityNodeId,
+            generation: snapshot.generation,
+            status: "applied"
+          }, peer.secret);
+        }
+      }
+    );
+
+    const failed = await publisher.syncNow();
+    expect(failed.peers).toEqual([{ nodeId: peer.nodeId, status: "pending" }]);
+    expect(publisher.getStatus().peers[0]).toEqual(expect.objectContaining({
+      status: "pending",
+      lastAttemptGeneration: 9,
+      consecutiveFailures: 1
+    }));
+
+    const recovered = await publisher.syncNow();
+    expect(recovered.peers).toEqual([{ nodeId: peer.nodeId, status: "synced" }]);
+    expect(publisher.getStatus().peers[0]).toEqual(expect.objectContaining({
+      status: "synced",
+      lastAttemptGeneration: 9,
+      lastGeneration: 9,
+      consecutiveFailures: 0
+    }));
+    expect(attempts).toBe(2);
+    publisher.stop();
+  });
+
   it("publishes the authority snapshot and reports unreachable replicas without leaking secrets", async () => {
     const peers: readonly CredentialReplicationPeer[] = [
       peer,
