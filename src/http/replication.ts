@@ -65,9 +65,9 @@ export interface CredentialReplicationSnapshotSource {
 export interface CredentialReplicationPeerStatus {
   readonly nodeId: string;
   readonly status: "never_synced" | "synced" | "pending";
-  readonly lastAttemptAt?: number;
+  readonly lastAttemptAtMs?: number;
   readonly lastAttemptGeneration?: number;
-  readonly lastSuccessAt?: number;
+  readonly lastSuccessAtMs?: number;
   readonly lastGeneration?: number;
   readonly lastDurationMs?: number;
   readonly consecutiveFailures: number;
@@ -79,7 +79,7 @@ export interface CredentialReplicationHealthSnapshot {
   readonly syncedPeers: number;
   readonly pendingPeers: number;
   readonly latestGeneration?: number;
-  readonly lastSyncAt?: number;
+  readonly lastSyncAtMs?: number;
   readonly lastDurationMs?: number;
   readonly peers: readonly CredentialReplicationPeerStatus[];
 }
@@ -644,7 +644,7 @@ export class CredentialReplicationPublisher {
   private resyncRequested = false;
   private readonly activeControllers = new Set<AbortController>();
   private readonly peerStatuses = new Map<string, CredentialReplicationPeerStatus>();
-  private lastSyncAt: number | undefined;
+  private lastSyncAtMs: number | undefined;
   private lastDurationMs: number | undefined;
   private latestGeneration: number | undefined;
 
@@ -674,7 +674,7 @@ export class CredentialReplicationPublisher {
       syncedPeers,
       pendingPeers: peers.length - syncedPeers,
       ...(this.latestGeneration === undefined ? {} : { latestGeneration: this.latestGeneration }),
-      ...(this.lastSyncAt === undefined ? {} : { lastSyncAt: this.lastSyncAt }),
+      ...(this.lastSyncAtMs === undefined ? {} : { lastSyncAtMs: this.lastSyncAtMs }),
       ...(this.lastDurationMs === undefined ? {} : { lastDurationMs: this.lastDurationMs }),
       peers
     });
@@ -725,9 +725,9 @@ export class CredentialReplicationPublisher {
         this.updatePeerStatus(peer.nodeId, {
           nodeId: peer.nodeId,
           status: "pending",
-          lastAttemptAt: peerStartedAt,
+          lastAttemptAtMs: peerStartedAt,
           lastAttemptGeneration: generation,
-          ...(previous?.lastSuccessAt === undefined ? {} : { lastSuccessAt: previous.lastSuccessAt }),
+          ...(previous?.lastSuccessAtMs === undefined ? {} : { lastSuccessAtMs: previous.lastSuccessAtMs }),
           ...(previous?.lastGeneration === undefined ? {} : { lastGeneration: previous.lastGeneration }),
           consecutiveFailures: previous?.consecutiveFailures ?? 0,
           ...(previous?.lastDurationMs === undefined ? {} : { lastDurationMs: previous.lastDurationMs })
@@ -754,9 +754,9 @@ export class CredentialReplicationPublisher {
           this.updatePeerStatus(peer.nodeId, {
             nodeId: peer.nodeId,
             status: "synced",
-            lastAttemptAt: peerStartedAt,
+            lastAttemptAtMs: peerStartedAt,
             lastAttemptGeneration: generation,
-            lastSuccessAt: completedAt,
+            lastSuccessAtMs: completedAt,
             lastGeneration: generation,
             lastDurationMs: Math.max(0, completedAt - peerStartedAt),
             consecutiveFailures: 0
@@ -768,9 +768,9 @@ export class CredentialReplicationPublisher {
           this.updatePeerStatus(peer.nodeId, {
             nodeId: peer.nodeId,
             status: "pending",
-            lastAttemptAt: peerStartedAt,
+            lastAttemptAtMs: peerStartedAt,
             lastAttemptGeneration: generation,
-            ...(current?.lastSuccessAt === undefined ? {} : { lastSuccessAt: current.lastSuccessAt }),
+            ...(current?.lastSuccessAtMs === undefined ? {} : { lastSuccessAtMs: current.lastSuccessAtMs }),
             ...(current?.lastGeneration === undefined ? {} : { lastGeneration: current.lastGeneration }),
             lastDurationMs: Math.max(0, completedAt - peerStartedAt),
             consecutiveFailures: (current?.consecutiveFailures ?? 0) + 1
@@ -784,8 +784,8 @@ export class CredentialReplicationPublisher {
       return Object.freeze({ generation, peers: Object.freeze(results) });
     } finally {
       this.running = false;
-      this.lastSyncAt = Date.now();
-      this.lastDurationMs = Math.max(0, this.lastSyncAt - syncStartedAt);
+      this.lastSyncAtMs = Date.now();
+      this.lastDurationMs = Math.max(0, this.lastSyncAtMs - syncStartedAt);
       if (this.resyncRequested && this.timer !== undefined) {
         this.resyncRequested = false;
         queueMicrotask(() => { void this.syncNow().catch(() => undefined); });
