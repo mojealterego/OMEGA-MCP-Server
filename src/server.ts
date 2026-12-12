@@ -234,6 +234,38 @@ export function createOmegaMcpServer(
     });
   }
 
+  if (
+    transportMode === "streamable-http" &&
+    credentialReplicationPort?.getStatus !== undefined
+  ) {
+    server.registerTool("omega_credentials_replication_status", {
+      description: "Return redacted per-replica delivery health: last attempt, last success, generation and consecutive failures. Never exposes peer URLs, signing secrets, tokens or exception text.",
+      inputSchema: {},
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "credentials.manage"])
+        ? undefined
+        : { scopes: ["mcp.invoke", "credentials.manage"] as const }
+    }, async () => {
+      try {
+        const status = credentialReplicationPort.getStatus?.();
+        if (status === undefined) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Credential replication status is unavailable." }]
+          };
+        }
+        return {
+          content: [{ type: "text", text: JSON.stringify(status) }]
+        };
+      } catch {
+        telemetry.emit({ event: "credential_replication_status", outcome: "error" });
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Credential replication status is unavailable." }]
+        };
+      }
+    });
+  }
+
   server.registerTool("omega_scheduler_probe", {
     description: "Run a bounded no-side-effect scheduler probe for latency and cancellation diagnostics.",
     inputSchema: { delayMs: z.number().int().min(0).max(1000).default(0) },
