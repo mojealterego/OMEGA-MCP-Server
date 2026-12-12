@@ -78,6 +78,59 @@ describe("durable authority failover", () => {
     })).rejects.toThrow();
   });
 
+  it("demotes the old authority and prevents its old identity from reopening", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "omega-failover-old-leader-"));
+    directories.push(directory);
+    const statePath = join(directory, "state", "clients.json");
+    const keys = generateKeyPairSync("ed25519");
+    const privateKeyPem = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const publicKeyPem = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+
+    const oldAuthority = await CredentialStore.open(credentials, statePath, {
+      role: "authority",
+      clusterId: "omega-failover",
+      nodeId: "vps-authority",
+      authorityNodeId: "vps-authority",
+      authorityEpoch: 0
+    });
+    stores.push(oldAuthority);
+    await oldAuthority.close();
+
+    const certificate = createCredentialFailoverCertificate({
+      clusterId: "omega-failover",
+      previousAuthorityNodeId: "vps-authority",
+      newAuthorityNodeId: "edge-01",
+      previousEpoch: 0,
+      newEpoch: 1,
+      promotedGeneration: 7
+    }, privateKeyPem);
+
+    const demoted = await CredentialStore.open("", statePath, {
+      role: "replica",
+      clusterId: "omega-failover",
+      nodeId: "vps-authority",
+      authorityNodeId: "edge-01",
+      authorityEpoch: 1,
+      failoverCertificate: certificate,
+      failoverPublicKey: publicKeyPem
+    });
+    stores.push(demoted);
+    expect(demoted.getRole()).toBe("replica");
+    expect(demoted.getAuthorityEpoch()).toBe(1);
+    expect(demoted.getGeneration()).toBe(0);
+    expect(demoted.list()).toHaveLength(0);
+    expect(() => demoted.getCredentialsForAuthentication()).toThrow();
+    await demoted.close();
+
+    await expect(CredentialStore.open("", statePath, {
+      role: "authority",
+      clusterId: "omega-failover",
+      nodeId: "vps-authority",
+      authorityNodeId: "vps-authority",
+      authorityEpoch: 0
+    })).rejects.toThrow();
+  });
+
   it("resets follower credentials on epoch adoption and rejects old epoch snapshots", async () => {
     const directory = await mkdtemp(join(tmpdir(), "omega-failover-follower-"));
     directories.push(directory);
