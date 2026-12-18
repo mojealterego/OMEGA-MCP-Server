@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { BoundedScheduler } from "./core/scheduler.js";
 import { ReadThroughCache } from "./core/cache.js";
 import { AdapterRegistry } from "./adapters/registry.js";
+import { getEngineCatalog } from "./adapters/engine-catalog.js";
 import { StderrTelemetry } from "./core/telemetry.js";
 import { hasRequiredScopes, type McpCallerIdentity } from "./core/auth.js";
 import { runtimeMetrics } from "./core/metrics.js";
@@ -76,6 +77,30 @@ export function createOmegaMcpServer(
       scheduler: scheduler.stats,
       cache: { entries: cache.size, maxEntries: config.cacheMaxEntries },
       http: runtimeMetrics.snapshot()
+    }) }]
+  }));
+
+  server.registerTool("omega_engine_catalog", {
+    description: "List verified game-engine MCP integrations, their host topology, capability families and endpoint configuration state. This is discovery only; it does not claim that an editor session is connected.",
+    inputSchema: {},
+    ...(transportMode === "stdio" ? {} : {
+      scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "runtime.read"])
+        ? undefined
+        : { scopes: ["mcp.invoke", "runtime.read"] as const }
+    })
+  }, async () => ({
+    content: [{ type: "text", text: JSON.stringify({
+      engines: getEngineCatalog().map(engine => ({
+        id: engine.id,
+        displayName: engine.displayName,
+        host: engine.host,
+        status: engine.status,
+        endpointConfigured: engine.endpointConfigured,
+        canonicalPluginRepository: engine.canonicalPluginRepository,
+        alternatePluginRepositories: engine.alternatePluginRepositories,
+        capabilities: engine.capabilities,
+        notes: engine.notes
+      }))
     }) }]
   }));
 
