@@ -177,7 +177,7 @@ AETHER is an evidence-led research and repository engineering subsystem hosted i
 - Ten ordered research phases: discovery, evidence, cross-validation, deep analysis, gap analysis, architecture, implementation, verification, scientific review and synthesis.
 - Explicit claim verdicts (supported, contradicted, unverified), linked evidence IDs and confidence values.
 - Reports containing an executive summary, claim registers, evidence register, gaps, next actions and phase-completion ratio. AETHER never manufactures evidence or claims that an unrun test passed.
-- Optional GitHub text-file adapter with an exact repository allowlist, fixed branch, path traversal checks, bounded file sizes, request deadlines, secret redaction and optimistic SHA concurrency.
+- Optional GitHub and GitLab.com text-file adapters with exact repository/project allowlists, fixed branches, path traversal checks, bounded file sizes, request deadlines, secret redaction and optimistic concurrency.
 
 ### MCP tools
 
@@ -208,7 +208,7 @@ For Streamable HTTP clients, issue a credential with the required AETHER capabil
 ### Research integrity and operational boundaries
 
 - A research session is a durable ledger, not an autonomous source crawler. Source discovery, browser research, external scientific validation and code execution are supplied by explicitly connected agents/providers; each result must be registered as evidence.
-- The repository adapter is GitHub-only in this release. It does not execute shell commands, accept arbitrary URLs, or write outside the configured repository allowlist and branch.
+- GitHub and GitLab.com adapters do not execute shell commands, accept arbitrary URLs, or write outside configured repository/project allowlists and branches.
 - Writes create individual commits. The adapter fetches the current blob SHA before update; GitHub rejects stale/conflicting updates. Destructive operations and merge actions are not exposed.
 - Research reports distinguish evidence-backed, contradicted and unverified claims. A confidence number is an analyst assessment, not a probability guarantee or formal proof.
 - Store files and credentials must be backed up and protected by the deployment operator. The JSON store is process-local and intended for one OMEGA process per store path; do not share one state file between replicas.
@@ -219,4 +219,4 @@ For Streamable HTTP clients, issue a credential with the required AETHER capabil
     npm test
     npm run build
 
-AETHER unit tests cover idempotency, evidence and claim validation, ordered phases, report integrity, repository allowlisting, path traversal, file decoding and optimistic SHA writes.
+AETHER unit tests cover idempotency, concurrent session mutations, durable state, evidence and claim validation, ordered phases, report integrity, GitHub/GitLab allowlisting, path traversal, bounded file decoding and optimistic write preconditions.
