@@ -13,6 +13,7 @@ import type { CredentialManagementPort } from "./http/credential-store.js";
 import type { CredentialReplicationSyncPort } from "./http/replication.js";
 import { AetherResearchEngine, JsonResearchStore, RESEARCH_PHASES } from "./research/engine.js";
 import { createGitHubRepositoryAdapter } from "./research/github.js";
+import { renderResearchReportMarkdown } from "./research/report.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -412,12 +413,14 @@ export function createOmegaMcpServer(
   });
 
   server.registerTool("aether_research_report", {
-    description: "Generate an evidence-based Ultra report with supported, contradicted and unverified claims, gaps, next actions and phase completion.",
-    inputSchema: { sessionId: z.string().trim().min(1).max(64) },
+    description: "Generate an evidence-based Ultra report with supported, contradicted and unverified claims, gaps, next actions and phase completion. Returns JSON or safe Markdown.",
+    inputSchema: { sessionId: z.string().trim().min(1).max(64), format: z.enum(["json", "markdown"]).default("markdown") },
     ...(transportMode === "stdio" ? {} : { scopeChallenge: researchReadScope })
-  }, async ({ sessionId }) => {
-    try { return { content: [{ type: "text", text: JSON.stringify(await researchEngine.report(sessionId)) }] }; }
-    catch {
+  }, async ({ sessionId, format }) => {
+    try {
+      const report = await researchEngine.report(sessionId);
+      return { content: [{ type: "text", text: format === "markdown" ? renderResearchReportMarkdown(report) : JSON.stringify(report) }] };
+    } catch {
       telemetry.emit({ event: "aether_research_report", outcome: "error" });
       return { isError: true, content: [{ type: "text", text: "AETHER report could not be generated." }] };
     }
