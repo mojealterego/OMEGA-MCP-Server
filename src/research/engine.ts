@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 export const RESEARCH_PHASES = [
@@ -105,6 +105,8 @@ export class JsonResearchStore implements ResearchStore {
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
     try {
+      const metadata = await stat(this.filePath);
+      if (!metadata.isFile() || metadata.size > 32 * 1024 * 1024) throw new Error("Research store file is not bounded");
       const raw = await readFile(this.filePath, "utf8");
       const parsed: unknown = JSON.parse(raw);
       if (parsed === null || typeof parsed !== "object" || !("version" in parsed) ||
@@ -112,7 +114,9 @@ export class JsonResearchStore implements ResearchStore {
           !("sessions" in parsed) || !Array.isArray((parsed as { sessions: unknown }).sessions)) {
         throw new Error("Unsupported research store format");
       }
-      this.state = parsed as PersistedResearchState;
+      const sessions = (parsed as PersistedResearchState).sessions;
+      if (sessions.length > 5000 || sessions.some(item => item === null || typeof item !== "object" || typeof item.id !== "string" || typeof item.idempotencyKey !== "string" || !Array.isArray(item.evidence) || !Array.isArray(item.claims))) throw new Error("Research store contains invalid session records");
+      this.state = { version: 1, sessions: Object.freeze(sessions) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Research store could not be loaded safely");
       this.state = { version: 1, sessions: [] };
