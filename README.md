@@ -176,7 +176,7 @@ AETHER is an evidence-led research and repository engineering subsystem hosted i
 - Idempotent session creation and evidence registration; conflicting idempotency-key or evidence-ID reuse is rejected.
 - Ten ordered research phases: discovery, evidence, cross-validation, deep analysis, gap analysis, architecture, implementation, verification, scientific review and synthesis.
 - Explicit claim verdicts (supported, contradicted, unverified), linked evidence IDs and confidence values.
-- Reports containing an executive summary, claim registers, evidence register, gaps, next actions and phase-completion ratio. AETHER never manufactures evidence or claims that an unrun test passed.
+- Reports in JSON or Markdown with an executive summary, claim registers, evidence register, gaps, next actions and phase-completion ratio. AETHER never manufactures evidence or claims that an unrun test passed.
 - Optional GitHub and GitLab.com text-file adapters with exact repository/project allowlists, fixed branches, path traversal checks, bounded file sizes, request deadlines, secret redaction and optimistic concurrency.
 
 ### MCP tools
@@ -188,7 +188,7 @@ AETHER is an evidence-led research and repository engineering subsystem hosted i
 | aether_research_add_evidence | Add traceable evidence | research.write |
 | aether_research_add_claim | Add a verdict-backed claim | research.write |
 | aether_research_complete_phase | Advance one ordered phase | research.write |
-| aether_research_report | Generate an auditable report | research.read |
+| aether_research_report | Generate an auditable JSON or Markdown report | research.read |
 | aether_repo_read_file | Read an allowlisted GitHub file | research.repo.read |
 | aether_repo_write_file | Commit a text file to an allowlisted GitHub repository | research.repo.write |
 | aether_gitlab_repo_read_file | Read an allowlisted GitLab.com project file | research.repo.read |
@@ -216,7 +216,7 @@ For Streamable HTTP clients, issue a credential with the required AETHER capabil
 
 - A research session is a durable ledger, not an autonomous source crawler. Source discovery, browser research, external scientific validation and code execution are supplied by explicitly connected agents/providers; each result must be registered as evidence.
 - GitHub and GitLab.com adapters do not execute shell commands, accept arbitrary URLs, or write outside configured repository/project allowlists and branches.
-- Writes create individual commits. The adapter fetches the current blob SHA before update; GitHub rejects stale/conflicting updates. Destructive operations and merge actions are not exposed.
+- Writes create individual commits. The GitHub adapter fetches the current blob SHA before update; the GitLab adapter uses last_commit_id as an update precondition. Destructive operations and merge actions are not exposed.
 - Research reports distinguish evidence-backed, contradicted and unverified claims. A confidence number is an analyst assessment, not a probability guarantee or formal proof.
 - Store files and credentials must be backed up and protected by the deployment operator. The JSON store is process-local and intended for one OMEGA process per store path; do not share one state file between replicas.
 
