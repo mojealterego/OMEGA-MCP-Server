@@ -222,7 +222,7 @@ export class AetherResearchEngine {
       return session;
     }
     if (session.evidence.length >= 1000) throw new Error("Evidence capacity reached");
-    const next = freezeSession({ ...session, evidence: [...session.evidence, Object.freeze({ id, kind, title, reference, excerpt, collectedAt: this.clock().toISOString() })], updatedAt: this.clock().toISOString() });
+    const next = freezeSession({ ...session, evidence: [...session.evidence, Object.freeze({ id, kind, title, reference, excerpt, collectedAt: this.clock().toISOString() })], report: null, updatedAt: this.clock().toISOString() });
     await this.store.put(next);
     return next;
     });
@@ -247,7 +247,7 @@ export class AetherResearchEngine {
       return session;
     }
     if (session.claims.length >= 1000) throw new Error("Claim capacity reached");
-    const next = freezeSession({ ...session, claims: [...session.claims, claim], updatedAt: this.clock().toISOString() });
+    const next = freezeSession({ ...session, claims: [...session.claims, claim], report: null, updatedAt: this.clock().toISOString() });
     await this.store.put(next);
     return next;
     });
@@ -264,7 +264,7 @@ export class AetherResearchEngine {
     const completed = [...session.completedPhases, target];
     const nextPhase = RESEARCH_PHASES[targetIndex + 1];
     const next = freezeSession({
-      ...session, completedPhases: completed,
+      ...session, completedPhases: completed, report: null,
       currentPhase: nextPhase ?? target,
       status: nextPhase ? "running" : "success",
       updatedAt: this.clock().toISOString()
