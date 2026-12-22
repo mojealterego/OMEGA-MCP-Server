@@ -49,7 +49,7 @@ process.stdout.write(JSON.stringify([{
 npm run start:http
 ```
 
-The default bind is `127.0.0.1:8787`; the MCP endpoint is `/mcp`. A replica with no initial snapshot, an expired snapshot, or an empty credential set starts in a fenced state and returns HTTP 503 for new MCP requests until a valid authority snapshot arrives. First boot requires `OMEGA_HTTP_CLIENTS_JSON` to contain at least one active bootstrap client with the `credentials.manage` scope. The JSON registry is imported once into the durable credential store. Subsequent starts load the durable state file, not the environment copy. The registry contains 1–64 unique clients, each with a unique 32–4096 character token, a client ID, explicit capability scopes, mandatory Unix expiry, and bounded concurrency/rate quotas. The server automatically adds the baseline `mcp.invoke` scope to every credential; bootstrap and newly issued scope lists contain only capability scopes. Existing durable v1 credential files are migrated atomically on first startup after this upgrade, with the credential generation incremented. Each MCP tool requires the baseline together with its own capability scope. Tokens are compared by SHA-256 digest using a constant-time comparison; raw tokens are not retained in the credential store or written to logs. These are locally managed static bearer credentials, not OAuth-issued access tokens or an OAuth authorization server. Expiration is checked on every request. Requests with an `Origin` header are accepted only when its serialized origin exactly matches `OMEGA_HTTP_ALLOWED_ORIGINS`. Requests without `Origin` are supported for native/non-browser MCP clients. Cross-origin browser CORS is intentionally not enabled in this phase.
+The default bind is `127.0.0.1:8787`; the MCP endpoint is `/mcp`. A replica with no initial snapshot, an expired snapshot, or an empty credential set starts in a fenced state and returns HTTP 503 for new MCP requests until a valid authority snapshot arrives. First boot requires `OMEGA_HTTP_CLIENTS_JSON` to contain at least one active bootstrap client with the `credentials.manage` scope. The JSON registry is imported once into the durable credential store. Subsequent starts load the durable state file, not the environment copy. The registry contains 1–64 unique clients, each with a unique 32–4096 character token, a client ID, explicit capability scopes, mandatory Unix expiry, and bounded concurrency/rate quotas. Supported capability scopes include system.health, runtime.read, runtime.probe, credentials.manage, research.read, research.write, research.repo.read, and research.repo.write. The server automatically adds the baseline `mcp.invoke` scope to every credential; bootstrap and newly issued scope lists contain only capability scopes. Existing durable v1 credential files are migrated atomically on first startup after this upgrade, with the credential generation incremented. Each MCP tool requires the baseline together with its own capability scope. Tokens are compared by SHA-256 digest using a constant-time comparison; raw tokens are not retained in the credential store or written to logs. These are locally managed static bearer credentials, not OAuth-issued access tokens or an OAuth authorization server. Expiration is checked on every request. Requests with an `Origin` header are accepted only when its serialized origin exactly matches `OMEGA_HTTP_ALLOWED_ORIGINS`. Requests without `Origin` are supported for native/non-browser MCP clients. Cross-origin browser CORS is intentionally not enabled in this phase.
 
 Relevant configuration:
 
@@ -164,3 +164,59 @@ The current MCP tool set exposes health/runtime introspection and tightly scoped
 ## Status
 
 This is an executable engineering foundation, not a production deployment. The controlled single-writer failover path (offline Ed25519 certificate, durable authority epoch, candidate promotion and follower fencing) is implemented in code but has not been deployed or load-tested. Automatic leader election, quorum, multi-primary consensus, split-brain reconciliation, OAuth authorization-server integration, distributed rate limiting, adapter implementations, load testing and the Android device bridge remain gated work. The single-authority signed snapshot path is implemented but has not yet been deployed or load-tested. The bootstrap JSON is only for first store creation; keep it in a secret manager or protected environment file and never commit it. The active store contains only SHA-256 token digests. The process does not consume subsequent changes to the bootstrap environment value; use the protected MCP credential tools for all post-bootstrap changes. The HTTP transport, client-scoped authorization, durable credential rotation/revocation and process-local metrics are implemented but have not yet been deployed or load-tested.
+
+
+## AETHER RESEARCH ENGINE (Ultra)
+
+AETHER is an evidence-led research and repository engineering subsystem hosted inside OMEGA. OMEGA remains the MCP capability/security plane; AETHER owns research-session state, evidence/claim provenance, phase progression and report synthesis.
+
+### Capabilities
+
+- Durable research sessions in an atomic JSON store (.omega-state/aether-research.json by default; directory/file permissions are restricted).
+- Idempotent session creation and evidence registration; conflicting idempotency-key or evidence-ID reuse is rejected.
+- Ten ordered research phases: discovery, evidence, cross-validation, deep analysis, gap analysis, architecture, implementation, verification, scientific review and synthesis.
+- Explicit claim verdicts (supported, contradicted, unverified), linked evidence IDs and confidence values.
+- Reports containing an executive summary, claim registers, evidence register, gaps, next actions and phase-completion ratio. AETHER never manufactures evidence or claims that an unrun test passed.
+- Optional GitHub text-file adapter with an exact repository allowlist, fixed branch, path traversal checks, bounded file sizes, request deadlines, secret redaction and optimistic SHA concurrency.
+
+### MCP tools
+
+| Tool | Purpose | HTTP scope |
+| --- | --- | --- |
+| aether_research_create | Create/resume a research session | research.write |
+| aether_research_get | Read session state | research.read |
+| aether_research_add_evidence | Add traceable evidence | research.write |
+| aether_research_add_claim | Add a verdict-backed claim | research.write |
+| aether_research_complete_phase | Advance one ordered phase | research.write |
+| aether_research_report | Generate an auditable report | research.read |
+| aether_repo_read_file | Read an allowlisted GitHub file | research.repo.read |
+| aether_repo_write_file | Commit a text file to an allowlisted GitHub repository | research.repo.write |
+
+### GitHub adapter configuration
+
+The adapter is disabled unless both settings are present. Use a fine-grained GitHub token restricted to the exact repositories and minimum Contents read/write permissions required by the workflow. Never put tokens in source control.
+
+    export AETHER_GITHUB_TOKEN='<fine-grained-token>'
+    export AETHER_GITHUB_ALLOWED_REPOS='mojealterego/OMEGA-MCP-Server'
+    export AETHER_GITHUB_BRANCH='main'
+    export AETHER_GITHUB_TIMEOUT_MS='15000'
+    export AETHER_GITHUB_MAX_FILE_BYTES='1048576'
+    export AETHER_RESEARCH_STORE_PATH='.omega-state/aether-research.json'
+
+For Streamable HTTP clients, issue a credential with the required AETHER capability scopes using the existing credential-management flow. HTTP authorization requires both mcp.invoke and the specific capability scope. Stdio remains a locally trusted process.
+
+### Research integrity and operational boundaries
+
+- A research session is a durable ledger, not an autonomous source crawler. Source discovery, browser research, external scientific validation and code execution are supplied by explicitly connected agents/providers; each result must be registered as evidence.
+- The repository adapter is GitHub-only in this release. It does not execute shell commands, accept arbitrary URLs, or write outside the configured repository allowlist and branch.
+- Writes create individual commits. The adapter fetches the current blob SHA before update; GitHub rejects stale/conflicting updates. Destructive operations and merge actions are not exposed.
+- Research reports distinguish evidence-backed, contradicted and unverified claims. A confidence number is an analyst assessment, not a probability guarantee or formal proof.
+- Store files and credentials must be backed up and protected by the deployment operator. The JSON store is process-local and intended for one OMEGA process per store path; do not share one state file between replicas.
+
+### Validation
+
+    npm run typecheck
+    npm test
+    npm run build
+
+AETHER unit tests cover idempotency, evidence and claim validation, ordered phases, report integrity, repository allowlisting, path traversal, file decoding and optimistic SHA writes.
