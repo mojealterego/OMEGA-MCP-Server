@@ -79,7 +79,7 @@ A passing test command is not implied by the presence of a test file. Record act
 
 - External web, paper, model and code-execution providers are not silently assumed. A caller or separately configured provider must supply source material and execution results, which are then registered as evidence.
 - GitHub is the only implemented repository provider in this release. GitLab needs a separate adapter and contract tests.
-- Markdown/PDF/DOCX rendering and external report storage are separate delivery capabilities; the current report endpoint returns structured JSON.
+- JSON and Markdown report rendering are implemented. PDF/DOCX export and external report storage remain separate delivery capabilities.
 - The file store is single-process. A database-backed store is required before multi-writer deployment.
 - A GitHub commit response confirms the provider accepted a write; it does not prove that the repository's build, tests or deployment succeeded.
 
