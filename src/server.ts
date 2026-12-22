@@ -14,6 +14,7 @@ import type { CredentialReplicationSyncPort } from "./http/replication.js";
 import { AetherResearchEngine, JsonResearchStore, RESEARCH_PHASES } from "./research/engine.js";
 import { createGitHubRepositoryAdapter } from "./research/github.js";
 import { renderResearchReportMarkdown } from "./research/report.js";
+import { createGitLabRepositoryAdapter } from "./research/gitlab.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -22,6 +23,7 @@ const cache = new ReadThroughCache<unknown>(config.cacheTtlMs, config.cacheMaxEn
 const adapters = new AdapterRegistry();
 const researchEngine = new AetherResearchEngine(new JsonResearchStore(process.env.AETHER_RESEARCH_STORE_PATH ?? ".omega-state/aether-research.json"));
 const repositoryAdapter = createGitHubRepositoryAdapter();
+const gitLabRepositoryAdapter = createGitLabRepositoryAdapter();
 
 for (const id of ["server-cas", "ocaf", "knowledge-projects", "omega-x", "newgpt", "omnicore"]) {
   adapters.register({ id, capabilities: [], enabled: false, status: "not_implemented" });
@@ -456,6 +458,38 @@ export function createOmegaMcpServer(
     } catch {
       telemetry.emit({ event: "aether_repo_write", outcome: "error" });
       return { isError: true, content: [{ type: "text", text: "Repository write failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("aether_gitlab_repo_read_file", {
+    description: "Read a text file from an explicitly allowlisted GitLab.com project on the configured branch. Arbitrary URLs and projects are denied.",
+    inputSchema: { project: z.string().min(3).max(255), path: z.string().trim().min(1).max(512) },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: repoReadScope })
+  }, async ({ project, path }) => {
+    if (gitLabRepositoryAdapter === null) return { isError: true, content: [{ type: "text", text: "GitLab integration is not configured. Set AETHER_GITLAB_TOKEN and AETHER_GITLAB_ALLOWED_PROJECTS." }] };
+    try { return { content: [{ type: "text", text: JSON.stringify(await gitLabRepositoryAdapter.readFile(project, path)) }] }; }
+    catch {
+      telemetry.emit({ event: "aether_gitlab_repo_read", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "GitLab repository read failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("aether_gitlab_repo_write_file", {
+    description: "Create or update a UTF-8 text file in an allowlisted GitLab.com project on the configured branch. Each successful operation creates a Git commit.",
+    inputSchema: {
+      project: z.string().min(3).max(255), path: z.string().trim().min(1).max(512),
+      content: z.string().max(4 * 1024 * 1024), message: z.string().trim().min(5).max(200)
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: repoWriteScope })
+  }, async ({ project, path, content: fileContent, message }) => {
+    if (gitLabRepositoryAdapter === null) return { isError: true, content: [{ type: "text", text: "GitLab integration is not configured. Set AETHER_GITLAB_TOKEN and AETHER_GITLAB_ALLOWED_PROJECTS." }] };
+    try {
+      const result = await gitLabRepositoryAdapter.writeFile(project, path, fileContent, message);
+      telemetry.emit({ event: "aether_gitlab_repo_write", outcome: "success" });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "aether_gitlab_repo_write", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "GitLab repository write failed or was denied by policy." }] };
     }
   });
 
