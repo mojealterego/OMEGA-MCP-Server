@@ -5,7 +5,11 @@ export const OMEGA_HTTP_SCOPES = [
   "system.health",
   "runtime.read",
   "runtime.probe",
-  "credentials.manage"
+  "credentials.manage",
+  "research.read",
+  "research.write",
+  "research.repo.read",
+  "research.repo.write"
 ] as const;
 
 export type OmegaHttpScope = (typeof OMEGA_HTTP_SCOPES)[number];
