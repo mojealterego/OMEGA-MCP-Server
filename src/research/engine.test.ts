@@ -41,10 +41,21 @@ describe("AETHER research engine", () => {
     expect(report.verifiedFindings).toHaveLength(1);
     expect(report.completion.ratio).toBe(0);
     expect(report.gaps).toContain("Badanie nie przeszło wszystkich faz.");
+    expect((await engine.get(session.id)).report?.sessionId).toBe(session.id);
     const markdown = renderResearchReportMarkdown(report);
     expect(markdown).toContain("## Verified findings");
     expect(markdown).toContain("The project has a README");
     expect(markdown).toContain("## Integrity note");
+  });
+
+  it("preserves concurrent evidence additions to the same session", async () => {
+    const engine = new AetherResearchEngine(new MemoryResearchStore());
+    const session = await engine.create({ goal: "Concurrency", scope: "Evidence", idempotencyKey: "concurrency-001" });
+    await Promise.all([
+      engine.addEvidence(session.id, { evidenceId: "e-a", kind: "test", title: "Test A", reference: "test://a" }),
+      engine.addEvidence(session.id, { evidenceId: "e-b", kind: "test", title: "Test B", reference: "test://b" })
+    ]);
+    expect((await engine.get(session.id)).evidence.map(item => item.id).sort()).toEqual(["e-a", "e-b"]);
   });
 
   it("enforces ordered phase transitions", async () => {
