@@ -264,7 +264,7 @@ export class AetherResearchEngine {
       ...(session.completedPhases.length < RESEARCH_PHASES.length ? ["Badanie nie przeszło wszystkich faz."] : [])
     ];
     const completion = Object.freeze({ completedPhases: session.completedPhases.length, totalPhases: RESEARCH_PHASES.length, ratio: session.completedPhases.length / RESEARCH_PHASES.length });
-    return Object.freeze({
+    const report: ResearchReport = Object.freeze({
       generatedAt: this.clock().toISOString(), sessionId: session.id, title: session.goal,
       executiveSummary: "Zarejestrowano " + session.evidence.length + " źródeł i " + session.claims.length + " twierdzeń. " +
         verifiedFindings.length + " twierdzeń ma status supported, " + contradictedFindings.length +
@@ -282,5 +282,7 @@ export class AetherResearchEngine {
       completion,
       integrityNote: "Status supported oznacza ocenę badawczą opartą na wskazanych dowodach, a nie formalny dowód prawdziwości. Raport nie tworzy źródeł ani wyników testów."
     });
+    await this.store.put(freezeSession({ ...session, report, updatedAt: report.generatedAt }));
+    return report;
   }
 }
