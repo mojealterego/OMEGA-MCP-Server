@@ -1,7 +1,7 @@
 import type { ResearchClaim, ResearchEvidence, ResearchReport } from "./engine.js";
 
 function escapeInline(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/[*_{}\[\]()#+.!|>~-]/g, "\\$&").replace(/\r?\n/g, " ");
+  return value.replace(/\\/g, "\\\\").replace(/[*_{}\[\]()#+.!|<>~-]/g, "\\$&").replace(/\r?\n/g, " ");
 }
 function renderClaim(claim: ResearchClaim): string {
   return "- **" + claim.verdict.toUpperCase() + "** — " + escapeInline(claim.statement) +
