@@ -128,13 +128,14 @@ describe("GitLab repository adapter", () => {
     const adapter = new GitLabRepositoryAdapter(config, async (_input, init) => {
       count += 1;
       if (init?.method === "GET") return new Response(JSON.stringify({
-        blob_id: "blob-before", encoding: "base64",
+        blob_id: "blob-before", last_commit_id: "commit-before", encoding: "base64",
         content: Buffer.from("# Existing").toString("base64")
       }), { status: 200 });
       return new Response(JSON.stringify({ commit_id: "commit-after", content_sha256: "blob-after" }), { status: 200 });
     });
     const read = await adapter.readFile("mojealterego/NewGPT", "docs/overview.md");
     expect(read.content).toBe("# Existing");
+    expect(read.lastCommitId).toBe("commit-before");
     const written = await adapter.writeFile("mojealterego/NewGPT", "docs/overview.md", "# Updated", "Update research docs");
     expect(written).toMatchObject({ commitId: "commit-after", blobId: "blob-after", operation: "updated" });
     expect(count).toBe(3);
