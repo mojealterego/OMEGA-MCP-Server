@@ -11,12 +11,16 @@ import { runtimeMetrics } from "./core/metrics.js";
 import { OMEGA_HTTP_SCOPES } from "./http/clients.js";
 import type { CredentialManagementPort } from "./http/credential-store.js";
 import type { CredentialReplicationSyncPort } from "./http/replication.js";
+import { AetherResearchEngine, JsonResearchStore, RESEARCH_PHASES } from "./research/engine.js";
+import { createGitHubRepositoryAdapter } from "./research/github.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
 const scheduler = new BoundedScheduler(config.maxConcurrent, config.maxQueue);
 const cache = new ReadThroughCache<unknown>(config.cacheTtlMs, config.cacheMaxEntries);
 const adapters = new AdapterRegistry();
+const researchEngine = new AetherResearchEngine(new JsonResearchStore(process.env.AETHER_RESEARCH_STORE_PATH ?? ".omega-state/aether-research.json"));
+const repositoryAdapter = createGitHubRepositoryAdapter();
 
 for (const id of ["server-cas", "ocaf", "knowledge-projects", "omega-x", "newgpt", "omnicore"]) {
   adapters.register({ id, capabilities: [], enabled: false, status: "not_implemented" });
@@ -321,6 +325,134 @@ export function createOmegaMcpServer(
       telemetry.emit({ event: "scheduler_probe", outcome: "error",
         durationMs: performance.now() - started, queueDepth: scheduler.stats.queued });
       return { isError: true, content: [{ type: "text", text: "Scheduler probe failed or exceeded its deadline." }] };
+    }
+  });
+
+  const researchReadScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "research.read"])
+    ? undefined : { scopes: ["mcp.invoke", "research.read"] as const };
+  const researchWriteScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "research.write"])
+    ? undefined : { scopes: ["mcp.invoke", "research.write"] as const };
+  const repoReadScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "research.repo.read"])
+    ? undefined : { scopes: ["mcp.invoke", "research.repo.read"] as const };
+  const repoWriteScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "research.repo.write"])
+    ? undefined : { scopes: ["mcp.invoke", "research.repo.write"] as const };
+
+  server.registerTool("aether_research_create", {
+    description: "Create or resume an idempotent AETHER Ultra research session. Tracks evidence, claims, ordered phases and auditable reports; it does not fabricate source material.",
+    inputSchema: { goal: z.string().trim().min(1).max(2000), scope: z.string().trim().min(1).max(4000), idempotencyKey: z.string().trim().min(1).max(128) },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: researchWriteScope })
+  }, async input => {
+    try {
+      const session = await researchEngine.create(input);
+      return { content: [{ type: "text", text: JSON.stringify({ id: session.id, goal: session.goal, scope: session.scope, status: session.status, currentPhase: session.currentPhase, completedPhases: session.completedPhases }) }] };
+    } catch {
+      telemetry.emit({ event: "aether_research_create", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "AETHER research session could not be created." }] };
+    }
+  });
+
+  server.registerTool("aether_research_get", {
+    description: "Read a research session state, evidence and claims.",
+    inputSchema: { sessionId: z.string().trim().min(1).max(64) },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: researchReadScope })
+  }, async ({ sessionId }) => {
+    try { return { content: [{ type: "text", text: JSON.stringify(await researchEngine.get(sessionId)) }] }; }
+    catch { return { isError: true, content: [{ type: "text", text: "AETHER research session was not found or could not be read." }] }; }
+  });
+
+  server.registerTool("aether_research_add_evidence", {
+    description: "Register traceable evidence. Repeating an identical evidence ID is idempotent; conflicting reuse is rejected.",
+    inputSchema: {
+      sessionId: z.string().trim().min(1).max(64), evidenceId: z.string().trim().min(1).max(128),
+      kind: z.enum(["documentation", "repository", "paper", "test", "measurement", "interview", "other"]),
+      title: z.string().trim().min(1).max(300), reference: z.string().trim().min(1).max(2048), excerpt: z.string().max(2000).default("")
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: researchWriteScope })
+  }, async input => {
+    try {
+      const session = await researchEngine.addEvidence(input.sessionId, input);
+      return { content: [{ type: "text", text: JSON.stringify({ sessionId: session.id, evidenceCount: session.evidence.length }) }] };
+    } catch {
+      telemetry.emit({ event: "aether_research_evidence", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Evidence could not be registered. Check the session and evidence ID." }] };
+    }
+  });
+
+  server.registerTool("aether_research_add_claim", {
+    description: "Register a claim with explicit verdict, linked evidence and confidence. Supported claims require known evidence.",
+    inputSchema: {
+      sessionId: z.string().trim().min(1).max(64), claimId: z.string().trim().min(1).max(128),
+      statement: z.string().trim().min(1).max(2000), verdict: z.enum(["supported", "contradicted", "unverified"]),
+      evidenceIds: z.array(z.string().trim().min(1).max(128)).max(100),
+      rationale: z.string().trim().min(1).max(2000), confidence: z.number().min(0).max(1)
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: researchWriteScope })
+  }, async input => {
+    try {
+      const session = await researchEngine.addClaim(input.sessionId, input);
+      return { content: [{ type: "text", text: JSON.stringify({ sessionId: session.id, claimCount: session.claims.length }) }] };
+    } catch {
+      telemetry.emit({ event: "aether_research_claim", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Claim could not be registered. Check evidence references and confidence." }] };
+    }
+  });
+
+  server.registerTool("aether_research_complete_phase", {
+    description: "Complete the current AETHER research phase. Phases are strictly ordered and cannot be skipped.",
+    inputSchema: { sessionId: z.string().trim().min(1).max(64), phase: z.enum(RESEARCH_PHASES) },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: researchWriteScope })
+  }, async ({ sessionId, phase }) => {
+    try {
+      const session = await researchEngine.completePhase(sessionId, phase);
+      return { content: [{ type: "text", text: JSON.stringify({ sessionId: session.id, status: session.status, currentPhase: session.currentPhase, completedPhases: session.completedPhases }) }] };
+    } catch {
+      telemetry.emit({ event: "aether_research_phase", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Research phase transition was rejected." }] };
+    }
+  });
+
+  server.registerTool("aether_research_report", {
+    description: "Generate an evidence-based Ultra report with supported, contradicted and unverified claims, gaps, next actions and phase completion.",
+    inputSchema: { sessionId: z.string().trim().min(1).max(64) },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: researchReadScope })
+  }, async ({ sessionId }) => {
+    try { return { content: [{ type: "text", text: JSON.stringify(await researchEngine.report(sessionId)) }] }; }
+    catch {
+      telemetry.emit({ event: "aether_research_report", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "AETHER report could not be generated." }] };
+    }
+  });
+
+  server.registerTool("aether_repo_read_file", {
+    description: "Read a text file from an explicitly allowlisted GitHub repository on the configured branch. Arbitrary URLs and repositories are denied.",
+    inputSchema: { repository: z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/), path: z.string().trim().min(1).max(512) },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: repoReadScope })
+  }, async ({ repository, path }) => {
+    if (repositoryAdapter === null) return { isError: true, content: [{ type: "text", text: "GitHub integration is not configured. Set AETHER_GITHUB_TOKEN and AETHER_GITHUB_ALLOWED_REPOS." }] };
+    try { return { content: [{ type: "text", text: JSON.stringify(await repositoryAdapter.readFile(repository, path)) }] }; }
+    catch {
+      telemetry.emit({ event: "aether_repo_read", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Repository read failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("aether_repo_write_file", {
+    description: "Create or update a UTF-8 text file in an allowlisted GitHub repository on the configured branch using optimistic SHA concurrency. Each successful operation creates a Git commit.",
+    inputSchema: {
+      repository: z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/),
+      path: z.string().trim().min(1).max(512), content: z.string().max(4 * 1024 * 1024),
+      message: z.string().trim().min(5).max(200)
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: repoWriteScope })
+  }, async ({ repository, path, content: fileContent, message }) => {
+    if (repositoryAdapter === null) return { isError: true, content: [{ type: "text", text: "GitHub integration is not configured. Set AETHER_GITHUB_TOKEN and AETHER_GITHUB_ALLOWED_REPOS." }] };
+    try {
+      const result = await repositoryAdapter.writeFile(repository, path, fileContent, message);
+      telemetry.emit({ event: "aether_repo_write", outcome: "success" });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "aether_repo_write", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Repository write failed or was denied by policy." }] };
     }
   });
 
