@@ -32,6 +32,15 @@ describe("HTTP client registry configuration", () => {
     expect(client?.tokenDigest).not.toContain(tokenA);
   });
 
+  it("accepts bounded AETHER research and repository capability scopes", () => {
+    const [client] = parseClientCredentials(JSON.stringify([
+      rawClient({ scopes: ["research.read", "research.write", "research.repo.read", "research.repo.write"] })
+    ]), now);
+    expect(client?.scopes).toEqual([
+      "mcp.invoke", "research.read", "research.write", "research.repo.read", "research.repo.write"
+    ]);
+  });
+
   it("rejects malformed, oversized and empty registries", () => {
     expect(() => parseClientCredentials("", now)).toThrow();
     expect(() => parseClientCredentials("not-json", now)).toThrow();
