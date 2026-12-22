@@ -3,6 +3,7 @@ export interface GitLabRepositoryFile {
   readonly path: string;
   readonly branch: string;
   readonly blobId: string;
+  readonly lastCommitId: string;
   readonly content: string;
 }
 export interface GitLabWriteResult {
@@ -103,10 +104,10 @@ export class GitLabRepositoryAdapter {
     const payload: unknown = await response.json();
     if (payload === null || typeof payload !== "object") throw new Error("Unexpected GitLab file response");
     const record = payload as Record<string, unknown>;
-    if (typeof record.blob_id !== "string" || typeof record.content !== "string" || record.encoding !== "base64") {
+    if (typeof record.blob_id !== "string" || typeof record.last_commit_id !== "string" || typeof record.content !== "string" || record.encoding !== "base64") {
       throw new Error("GitLab response is not a supported text file");
     }
-    return Object.freeze({ project: target, path: filePath, branch: this.config.branch, blobId: record.blob_id, content: decodeGitLabContent(record.content, this.config.maxFileBytes) });
+    return Object.freeze({ project: target, path: filePath, branch: this.config.branch, blobId: record.blob_id, lastCommitId: record.last_commit_id, content: decodeGitLabContent(record.content, this.config.maxFileBytes) });
   }
 
   async writeFile(project: string, path: string, content: string, message: string): Promise<GitLabWriteResult> {
@@ -116,8 +117,9 @@ export class GitLabRepositoryAdapter {
     const commitMessage = message.trim();
     if (commitMessage.length < 5 || commitMessage.length > 200) throw new Error("Commit message length is invalid");
     let operation: "created" | "updated" = "created";
+    let lastCommitId: string | undefined;
     try {
-      await this.readFile(target, filePath);
+      lastCommitId = (await this.readFile(target, filePath)).lastCommitId;
       operation = "updated";
     } catch (error) {
       if (!(error instanceof Error) || error.message !== "Repository file not found") throw error;
@@ -127,7 +129,7 @@ export class GitLabRepositoryAdapter {
     const response = await this.request(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ branch: this.config.branch, commit_message: commitMessage, content, encoding: "text" })
+      body: JSON.stringify({ branch: this.config.branch, commit_message: commitMessage, content, encoding: "text", ...(lastCommitId === undefined ? {} : { last_commit_id: lastCommitId }) })
     });
     if (!response.ok) throw new Error("GitLab repository write was rejected");
     const payload: unknown = await response.json();
