@@ -72,7 +72,25 @@ export class GitHubRepositoryAdapter implements RepositoryPort {
           ...(init.headers ?? {})
         }
       });
-      return response;
+      const reader = response.body?.getReader();
+      if (reader === undefined) return new Response(null, { status: response.status, headers: response.headers });
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      const responseLimit = this.config.maxFileBytes * 2 + 65536;
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        if (part.value === undefined) continue;
+        totalBytes += part.value.byteLength;
+        if (totalBytes > responseLimit) {
+          await reader.cancel();
+          throw new Error("GitHub response exceeds configured size limit");
+        }
+        chunks.push(part.value);
+      }
+      return new Response(Buffer.concat(chunks.map(chunk => Buffer.from(chunk))), {
+        status: response.status, headers: response.headers
+      });
     } catch {
       throw new Error("GitHub repository request failed");
     } finally {
