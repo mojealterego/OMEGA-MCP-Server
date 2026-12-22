@@ -190,7 +190,9 @@ AETHER is an evidence-led research and repository engineering subsystem hosted i
 | aether_research_complete_phase | Advance one ordered phase | research.write |
 | aether_research_report | Generate an auditable report | research.read |
 | aether_repo_read_file | Read an allowlisted GitHub file | research.repo.read |
-| aether_repo_write_file | Commit a text file to an allowlisted GitHub repository | research.repo.write |\n| aether_gitlab_repo_read_file | Read an allowlisted GitLab.com project file | research.repo.read |\n| aether_gitlab_repo_write_file | Commit a text file to an allowlisted GitLab.com project | research.repo.write |
+| aether_repo_write_file | Commit a text file to an allowlisted GitHub repository | research.repo.write |
+| aether_gitlab_repo_read_file | Read an allowlisted GitLab.com project file | research.repo.read |
+| aether_gitlab_repo_write_file | Commit a text file to an allowlisted GitLab.com project | research.repo.write |
 
 ### GitHub adapter configuration
 
@@ -201,7 +203,12 @@ The GitHub adapter is disabled unless both GitHub settings are present. Use a fi
     export AETHER_GITHUB_BRANCH='main'
     export AETHER_GITHUB_TIMEOUT_MS='15000'
     export AETHER_GITHUB_MAX_FILE_BYTES='1048576'
-    export AETHER_RESEARCH_STORE_PATH='.omega-state/aether-research.json'\n    export AETHER_GITLAB_TOKEN='<project-access-token>'\n    export AETHER_GITLAB_ALLOWED_PROJECTS='mojealterego/NewGPT'\n    export AETHER_GITLAB_BRANCH='main'\n    export AETHER_GITLAB_TIMEOUT_MS='15000'\n    export AETHER_GITLAB_MAX_FILE_BYTES='1048576'
+    export AETHER_RESEARCH_STORE_PATH='.omega-state/aether-research.json'
+    export AETHER_GITLAB_TOKEN='<project-access-token>'
+    export AETHER_GITLAB_ALLOWED_PROJECTS='mojealterego/NewGPT'
+    export AETHER_GITLAB_BRANCH='main'
+    export AETHER_GITLAB_TIMEOUT_MS='15000'
+    export AETHER_GITLAB_MAX_FILE_BYTES='1048576'
 
 For Streamable HTTP clients, issue a credential with the required AETHER capability scopes using the existing credential-management flow. HTTP authorization requires both mcp.invoke and the specific capability scope. Stdio remains a locally trusted process.
 
