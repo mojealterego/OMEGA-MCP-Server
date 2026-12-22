@@ -159,6 +159,22 @@ export class AetherResearchEngine {
   private createTail: Promise<void> = Promise.resolve();
   constructor(private readonly store: ResearchStore, private readonly clock: () => Date = () => new Date()) {}
 
+  private readonly sessionTails = new Map<string, Promise<void>>();
+
+  private async withSessionLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.sessionTails.get(sessionId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>(resolveTail => { release = resolveTail; });
+    this.sessionTails.set(sessionId, current);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.sessionTails.get(sessionId) === current) this.sessionTails.delete(sessionId);
+    }
+  }
+
   async create(input: CreateResearchInput): Promise<ResearchSession> {
     const previous = this.createTail;
     let release!: () => void;
@@ -191,6 +207,7 @@ export class AetherResearchEngine {
   }
 
   async addEvidence(sessionId: string, input: { kind: EvidenceKind; title: string; reference: string; excerpt?: string; evidenceId: string }): Promise<ResearchSession> {
+    return this.withSessionLock(sessionId, async () => {
     const session = await this.get(sessionId);
     const id = boundedText(input.evidenceId, "evidenceId", 128);
     const kind = enumValue(input.kind, ["documentation", "repository", "paper", "test", "measurement", "interview", "other"] as const, "evidence kind");
@@ -208,9 +225,11 @@ export class AetherResearchEngine {
     const next = freezeSession({ ...session, evidence: [...session.evidence, Object.freeze({ id, kind, title, reference, excerpt, collectedAt: this.clock().toISOString() })], updatedAt: this.clock().toISOString() });
     await this.store.put(next);
     return next;
+    });
   }
 
   async addClaim(sessionId: string, input: { claimId: string; statement: string; verdict: ClaimVerdict; evidenceIds: readonly string[]; rationale: string; confidence: number }): Promise<ResearchSession> {
+    return this.withSessionLock(sessionId, async () => {
     const session = await this.get(sessionId);
     const id = boundedText(input.claimId, "claimId", 128);
     const statement = boundedText(input.statement, "statement", 2000);
@@ -231,9 +250,11 @@ export class AetherResearchEngine {
     const next = freezeSession({ ...session, claims: [...session.claims, claim], updatedAt: this.clock().toISOString() });
     await this.store.put(next);
     return next;
+    });
   }
 
   async completePhase(sessionId: string, phase: ResearchPhase): Promise<ResearchSession> {
+    return this.withSessionLock(sessionId, async () => {
     const session = await this.get(sessionId);
     const target = enumValue(phase, RESEARCH_PHASES, "research phase");
     const targetIndex = RESEARCH_PHASES.indexOf(target);
@@ -250,9 +271,11 @@ export class AetherResearchEngine {
     });
     await this.store.put(next);
     return next;
+    });
   }
 
   async report(sessionId: string): Promise<ResearchReport> {
+    return this.withSessionLock(sessionId, async () => {
     const session = await this.get(sessionId);
     const verifiedFindings = session.claims.filter(item => item.verdict === "supported");
     const contradictedFindings = session.claims.filter(item => item.verdict === "contradicted");
@@ -284,5 +307,6 @@ export class AetherResearchEngine {
     });
     await this.store.put(freezeSession({ ...session, report, updatedAt: report.generatedAt }));
     return report;
+    });
   }
 }
