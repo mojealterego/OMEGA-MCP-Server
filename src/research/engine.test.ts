@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { AetherResearchEngine, MemoryResearchStore, RESEARCH_PHASES } from "./engine.js";
 import { GitHubRepositoryAdapter } from "./github.js";
 import { renderResearchReportMarkdown } from "./report.js";
+import { JsonResearchStore } from "./engine.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GitLabRepositoryAdapter } from "./gitlab.js";
 
 describe("AETHER research engine", () => {
@@ -11,6 +15,23 @@ describe("AETHER research engine", () => {
     const [first, second] = await Promise.all([engine.create(input), engine.create(input)]);
     expect(second.id).toBe(first.id);
     await expect(engine.create({ ...input, goal: "Different goal" })).rejects.toThrow(/Idempotency key conflict/);
+  });
+
+  it("persists sessions across store instances and fails closed on corrupt state", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "aether-store-"));
+    const path = join(directory, "research.json");
+    try {
+      const firstEngine = new AetherResearchEngine(new JsonResearchStore(path));
+      const created = await firstEngine.create({ goal: "Durability", scope: "Restart", idempotencyKey: "durable-001" });
+      const secondEngine = new AetherResearchEngine(new JsonResearchStore(path));
+      expect((await secondEngine.get(created.id)).goal).toBe("Durability");
+      const corruptPath = join(directory, "corrupt.json");
+      const { writeFile } = await import("node:fs/promises");
+      await writeFile(corruptPath, "{broken", "utf8");
+      await expect(new JsonResearchStore(corruptPath).list()).rejects.toThrow(/loaded safely/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("requires evidence for supported claims and validates evidence references", async () => {
