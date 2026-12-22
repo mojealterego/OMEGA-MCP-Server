@@ -97,7 +97,7 @@ export class GitLabRepositoryAdapter {
     const target = this.authorize(project);
     const filePath = safeFilePath(path);
     const url = "https://gitlab.com/api/v4/projects/" + encodeURIComponent(target) +
-      "/repository/files/" + filePath.split("/").map(encodeURIComponent).join("/") +
+      "/repository/files/" + encodeURIComponent(filePath) +
       "?ref=" + encodeURIComponent(this.config.branch);
     const response = await this.request(url, { method: "GET" });
     if (!response.ok) throw new Error(response.status === 404 ? "Repository file not found" : "GitLab repository read was rejected");
@@ -125,7 +125,7 @@ export class GitLabRepositoryAdapter {
       if (!(error instanceof Error) || error.message !== "Repository file not found") throw error;
     }
     const url = "https://gitlab.com/api/v4/projects/" + encodeURIComponent(target) +
-      "/repository/files/" + filePath.split("/").map(encodeURIComponent).join("/");
+      "/repository/files/" + encodeURIComponent(filePath);
     const response = await this.request(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
