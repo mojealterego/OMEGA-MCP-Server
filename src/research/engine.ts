@@ -156,25 +156,32 @@ export class JsonResearchStore implements ResearchStore {
 }
 
 export class AetherResearchEngine {
+  private createTail: Promise<void> = Promise.resolve();
   constructor(private readonly store: ResearchStore, private readonly clock: () => Date = () => new Date()) {}
 
   async create(input: CreateResearchInput): Promise<ResearchSession> {
-    const goal = boundedText(input.goal, "goal", 2000);
-    const scope = boundedText(input.scope, "scope", 4000);
-    const idempotencyKey = boundedText(input.idempotencyKey, "idempotencyKey", 128);
-    const existing = (await this.store.list()).find(item => item.idempotencyKey === idempotencyKey);
-    if (existing) {
-      if (existing.goal !== goal || existing.scope !== scope) throw new Error("Idempotency key conflict");
-      return existing;
-    }
-    const now = this.clock().toISOString();
-    const session: ResearchSession = freezeSession({
-      id: randomUUID(), idempotencyKey, goal, scope, status: "running",
-      currentPhase: RESEARCH_PHASES[0], completedPhases: [], evidence: [], claims: [],
-      report: null, createdAt: now, updatedAt: now
-    });
-    await this.store.put(session);
-    return session;
+    const previous = this.createTail;
+    let release!: () => void;
+    this.createTail = new Promise<void>(resolveTail => { release = resolveTail; });
+    await previous;
+    try {
+      const goal = boundedText(input.goal, "goal", 2000);
+      const scope = boundedText(input.scope, "scope", 4000);
+      const idempotencyKey = boundedText(input.idempotencyKey, "idempotencyKey", 128);
+      const existing = (await this.store.list()).find(item => item.idempotencyKey === idempotencyKey);
+      if (existing) {
+        if (existing.goal !== goal || existing.scope !== scope) throw new Error("Idempotency key conflict");
+        return existing;
+      }
+      const now = this.clock().toISOString();
+      const session: ResearchSession = freezeSession({
+        id: randomUUID(), idempotencyKey, goal, scope, status: "running",
+        currentPhase: RESEARCH_PHASES[0], completedPhases: [], evidence: [], claims: [],
+        report: null, createdAt: now, updatedAt: now
+      });
+      await this.store.put(session);
+      return session;
+    } finally { release(); }
   }
 
   async get(id: string): Promise<ResearchSession> {
@@ -231,6 +238,7 @@ export class AetherResearchEngine {
     const target = enumValue(phase, RESEARCH_PHASES, "research phase");
     const targetIndex = RESEARCH_PHASES.indexOf(target);
     const currentIndex = RESEARCH_PHASES.indexOf(session.currentPhase);
+    if (session.completedPhases.includes(target)) return session;
     if (targetIndex !== currentIndex) throw new Error("Research phases must be completed in sequence");
     const completed = [...session.completedPhases, target];
     const nextPhase = RESEARCH_PHASES[targetIndex + 1];
