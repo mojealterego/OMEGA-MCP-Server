@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AetherResearchEngine, MemoryResearchStore, RESEARCH_PHASES } from "./engine.js";
 import { GitHubRepositoryAdapter } from "./github.js";
 import { renderResearchReportMarkdown } from "./report.js";
+import { GitLabRepositoryAdapter } from "./gitlab.js";
 
 describe("AETHER research engine", () => {
   it("creates sessions idempotently under concurrent requests and rejects key conflicts", async () => {
@@ -98,5 +99,33 @@ describe("GitHub repository adapter", () => {
     const result = await adapter.writeFile("mojealterego/OMEGA-MCP-Server", "docs/report.md", "# Report", "Add research report");
     expect(result).toMatchObject({ commitSha: "commit-sha", contentSha: "new-sha", operation: "updated" });
     expect(JSON.parse(String(calls[1]?.body)).sha).toBe("old-sha");
+  });
+});
+
+
+describe("GitLab repository adapter", () => {
+  const config = { token: "g".repeat(40), allowedProjects: ["mojealterego/NewGPT"], branch: "main", timeoutMs: 1000, maxFileBytes: 1024 * 1024 };
+
+  it("enforces project allowlist and path traversal protection", async () => {
+    const adapter = new GitLabRepositoryAdapter(config, async () => new Response("{}"));
+    await expect(adapter.readFile("someone/else", "README.md")).rejects.toThrow(/allowlist/);
+    await expect(adapter.readFile("mojealterego/NewGPT", "../secret")).rejects.toThrow(/path/);
+  });
+
+  it("reads a text file and commits an update", async () => {
+    let count = 0;
+    const adapter = new GitLabRepositoryAdapter(config, async (_input, init) => {
+      count += 1;
+      if (init?.method === "GET") return new Response(JSON.stringify({
+        blob_id: "blob-before", encoding: "base64",
+        content: Buffer.from("# Existing").toString("base64")
+      }), { status: 200 });
+      return new Response(JSON.stringify({ commit_id: "commit-after", content_sha256: "blob-after" }), { status: 200 });
+    });
+    const read = await adapter.readFile("mojealterego/NewGPT", "docs/overview.md");
+    expect(read.content).toBe("# Existing");
+    const written = await adapter.writeFile("mojealterego/NewGPT", "docs/overview.md", "# Updated", "Update research docs");
+    expect(written).toMatchObject({ commitId: "commit-after", blobId: "blob-after", operation: "updated" });
+    expect(count).toBe(3);
   });
 });
