@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { AetherResearchEngine, MemoryResearchStore, RESEARCH_PHASES } from "./engine.js";
+import { AetherResearchEngine, JsonResearchStore, MemoryResearchStore, RESEARCH_PHASES } from "./engine.js";
 import { GitHubRepositoryAdapter } from "./github.js";
 import { renderResearchReportMarkdown } from "./report.js";
-import { JsonResearchStore } from "./engine.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
