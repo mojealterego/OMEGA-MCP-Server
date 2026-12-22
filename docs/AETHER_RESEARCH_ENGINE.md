@@ -10,7 +10,7 @@ AETHER is a research-workflow and repository-delivery subsystem hosted by OMEGA 
 - Persistence: atomic JSON snapshots with a version field, serialized writes, restrictive file permissions and a configurable path.
 - MCP interface: explicit tools for session creation, retrieval, evidence registration, claim registration, phase transitions and report generation.
 - Repository port: a narrow interface for reading and writing UTF-8 repository files.
-- GitHub adapter: fixed GitHub API origin, repository allowlist, configured branch, path validation, bounded content, request deadline and SHA-based optimistic concurrency.
+- GitHub and GitLab.com adapters: fixed provider API origins, exact repository/project allowlists, configured branches, path validation, bounded content, request deadlines and optimistic write conflict handling.
 - Security: capability-specific scopes, deny-by-default repository allowlist, no token logging, generic transport errors and no arbitrary URL or command execution.
 
 ## 3. Research lifecycle
@@ -40,11 +40,11 @@ The engine does not create evidence, infer that a command was executed, or claim
 
 ## 5. Repository integration
 
-The GitHub adapter accepts only owner/repository identifiers present in AETHER_GITHUB_ALLOWED_REPOS. The branch is fixed by AETHER_GITHUB_BRANCH and defaults to main. Paths are relative and reject traversal, empty segments, control characters and backslashes. File content is bounded by AETHER_GITHUB_MAX_FILE_BYTES. The token is read from AETHER_GITHUB_TOKEN and must be a fine-grained token restricted to the required repositories and Contents permissions.
+The GitHub adapter accepts only owner/repository identifiers present in AETHER_GITHUB_ALLOWED_REPOS. The GitLab.com adapter accepts only namespace/project paths present in AETHER_GITLAB_ALLOWED_PROJECTS. Each provider has a fixed API origin and independent token, allowlist, branch, timeout and file-size settings. Both adapters reject relative-path traversal, empty path segments, control characters and backslashes, and bound response and request content. GitHub updates include the current blob SHA. GitLab uses its repository-files API and verifies the returned commit and content identifiers. Tokens must be restricted to the exact projects and minimum repository content permissions.
 
 For updates, the adapter reads the current blob SHA and includes it in the subsequent Contents API write. This protects against overwriting a file changed since the read. A conflict is returned as a generic failed write; the caller must re-read and reconcile. The adapter does not merge pull requests, delete files, run workflows or execute arbitrary commands.
 
-The adapter is disabled when the token or allowlist is absent. This is intentional fail-closed behavior, not a successful connection.
+Each adapter is disabled when its token or allowlist is absent. This is intentional fail-closed behavior, not a successful connection.
 
 ## 6. MCP access control
 
@@ -84,3 +84,14 @@ A passing test command is not implied by the presence of a test file. Record act
 - A GitHub commit response confirms the provider accepted a write; it does not prove that the repository's build, tests or deployment succeeded.
 
 These boundaries are deliberate. The system reports observed facts and configured capabilities instead of presenting planned or simulated behavior as completed work.
+
+
+## 10. Provider environment variables
+
+GitHub: AETHER_GITHUB_TOKEN, AETHER_GITHUB_ALLOWED_REPOS, AETHER_GITHUB_BRANCH, AETHER_GITHUB_TIMEOUT_MS and AETHER_GITHUB_MAX_FILE_BYTES.
+
+GitLab.com: AETHER_GITLAB_TOKEN, AETHER_GITLAB_ALLOWED_PROJECTS, AETHER_GITLAB_BRANCH, AETHER_GITLAB_TIMEOUT_MS and AETHER_GITLAB_MAX_FILE_BYTES.
+
+Research persistence: AETHER_RESEARCH_STORE_PATH.
+
+The default branch for both repository adapters is main. Keep provider tokens in the runtime secret manager or protected environment, never in the repository. For HTTP callers, grant research.repo.read and research.repo.write only to identities that need those capabilities.
