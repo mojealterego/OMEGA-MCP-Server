@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { AetherResearchEngine, MemoryResearchStore, RESEARCH_PHASES } from "./engine.js";
 import { GitHubRepositoryAdapter } from "./github.js";
+import { renderResearchReportMarkdown } from "./report.js";
 
 describe("AETHER research engine", () => {
-  it("creates sessions idempotently and rejects key conflicts", async () => {
+  it("creates sessions idempotently under concurrent requests and rejects key conflicts", async () => {
     const engine = new AetherResearchEngine(new MemoryResearchStore());
     const input = { goal: "Inspect OMEGA", scope: "Source and tests", idempotencyKey: "run-001" };
-    const first = await engine.create(input);
-    const second = await engine.create(input);
+    const [first, second] = await Promise.all([engine.create(input), engine.create(input)]);
     expect(second.id).toBe(first.id);
     await expect(engine.create({ ...input, goal: "Different goal" })).rejects.toThrow(/Idempotency key conflict/);
   });
@@ -40,6 +40,10 @@ describe("AETHER research engine", () => {
     expect(report.verifiedFindings).toHaveLength(1);
     expect(report.completion.ratio).toBe(0);
     expect(report.gaps).toContain("Badanie nie przeszło wszystkich faz.");
+    const markdown = renderResearchReportMarkdown(report);
+    expect(markdown).toContain("## Verified findings");
+    expect(markdown).toContain("The project has a README");
+    expect(markdown).toContain("## Integrity note");
   });
 
   it("enforces ordered phase transitions", async () => {
