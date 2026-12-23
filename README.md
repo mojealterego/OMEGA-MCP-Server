@@ -218,7 +218,7 @@ For Streamable HTTP clients, issue a credential with the required AETHER capabil
 - GitHub and GitLab.com adapters do not execute shell commands, accept arbitrary URLs, or write outside configured repository/project allowlists and branches.
 - Writes create individual commits. The GitHub adapter fetches the current blob SHA before update; the GitLab adapter uses last_commit_id as an update precondition. Destructive operations and merge actions are not exposed.
 - Research reports distinguish evidence-backed, contradicted and unverified claims. A confidence number is an analyst assessment, not a probability guarantee or formal proof.
-- Store files and credentials must be backed up and protected by the deployment operator. The JSON store is process-local and intended for one OMEGA process per store path; do not share one state file between replicas.
+- Store files and credentials must be backed up and protected by the deployment operator. The JSON research store uses an exclusive nonce lock for cross-process writes, reloads the latest file while holding that lock, rejects stale session snapshots, and commits through a synced temporary file plus atomic rename. It can be shared by processes on the same host only when the filesystem provides reliable exclusive-create and atomic-rename semantics; do not share a path across replicas or network filesystems without those guarantees. A crash can leave a stale `.lock` file: after verifying that no process owns the store, an operator must remove the lock before restart. The store is bounded to 5,000 sessions and 32 MiB; conflicting concurrent updates fail rather than silently overwrite newer state.
 
 ### Validation
 
