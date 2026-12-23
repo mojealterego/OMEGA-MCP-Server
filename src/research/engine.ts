@@ -251,6 +251,14 @@ export class JsonResearchStore implements ResearchStore {
       const lock = await this.acquireLock();
       try {
         await this.reloadFromDisk();
+        const persistedSession = this.state.sessions.find(item => item.id === session.id);
+        if (
+          persistedSession !== undefined &&
+          Date.parse(session.updatedAt) <= Date.parse(persistedSession.updatedAt) &&
+          JSON.stringify(session) !== JSON.stringify(persistedSession)
+        ) {
+          throw new Error("Research session changed concurrently; reload it before retrying the update");
+        }
         const next = this.state.sessions.filter(item => item.id !== session.id);
         next.push(freezeSession(session));
         if (next.length > 5000) throw new Error("Research session capacity reached");
