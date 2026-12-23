@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 export const RESEARCH_PHASES = [
@@ -116,9 +116,14 @@ export class JsonResearchStore implements ResearchStore {
 
   private async reloadFromDisk(): Promise<void> {
     try {
-      const metadata = await stat(this.filePath);
-      if (!metadata.isFile() || metadata.size > MAX_RESEARCH_STORE_BYTES) {
-        throw new Error("Research store file is not bounded");
+      const metadata = await lstat(this.filePath);
+      if (
+        !metadata.isFile() ||
+        metadata.isSymbolicLink() ||
+        metadata.size > MAX_RESEARCH_STORE_BYTES ||
+        (metadata.mode & 0o077) !== 0
+      ) {
+        throw new Error("Research store file must be a private regular file within the size limit");
       }
       const raw = await readFile(this.filePath, "utf8");
       const parsed: unknown = JSON.parse(raw);
