@@ -75,6 +75,24 @@ describe("AETHER research engine", () => {
     }
   });
 
+  it("rejects symlinked and group/world-readable research state files", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "aether-file-policy-"));
+    try {
+      const source = join(directory, "source.json");
+      const linked = join(directory, "linked.json");
+      const permissive = join(directory, "permissive.json");
+      const { chmod, symlink, writeFile } = await import("node:fs/promises");
+      await writeFile(source, JSON.stringify({ version: 1, sessions: [] }), { mode: 0o600 });
+      await symlink(source, linked);
+      await expect(new JsonResearchStore(linked).list()).rejects.toThrow(/loaded safely/);
+      await writeFile(permissive, JSON.stringify({ version: 1, sessions: [] }), { mode: 0o600 });
+      await chmod(permissive, 0o644);
+      await expect(new JsonResearchStore(permissive).list()).rejects.toThrow(/loaded safely/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("requires evidence for supported claims and validates evidence references", async () => {
     const engine = new AetherResearchEngine(new MemoryResearchStore());
     const session = await engine.create({ goal: "Test", scope: "Test", idempotencyKey: "claim-001" });
