@@ -91,34 +91,63 @@ export class MemoryResearchStore implements ResearchStore {
 
 interface PersistedResearchState { readonly version: 1; readonly sessions: readonly ResearchSession[]; }
 
+interface ResearchStoreLock {
+  readonly nonce: string;
+  readonly path: string;
+  readonly handle: Awaited<ReturnType<typeof open>>;
+}
+
+const MAX_RESEARCH_STORE_BYTES = 32 * 1024 * 1024;
+const RESEARCH_LOCK_TIMEOUT_MS = 10_000;
+const RESEARCH_LOCK_RETRY_MS = 25;
+
 export class JsonResearchStore implements ResearchStore {
   private state: PersistedResearchState = { version: 1, sessions: [] };
   private loaded = false;
   private tail: Promise<void> = Promise.resolve();
   private readonly filePath: string;
+  private readonly lockPath: string;
 
   constructor(filePath: string) {
     if (filePath.trim().length === 0) throw new Error("Research store path is required");
     this.filePath = resolve(filePath);
+    this.lockPath = this.filePath + ".lock";
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
+  private async reloadFromDisk(): Promise<void> {
     try {
       const metadata = await stat(this.filePath);
-      if (!metadata.isFile() || metadata.size > 32 * 1024 * 1024) throw new Error("Research store file is not bounded");
+      if (!metadata.isFile() || metadata.size > MAX_RESEARCH_STORE_BYTES) {
+        throw new Error("Research store file is not bounded");
+      }
       const raw = await readFile(this.filePath, "utf8");
       const parsed: unknown = JSON.parse(raw);
-      if (parsed === null || typeof parsed !== "object" || !("version" in parsed) ||
-          (parsed as { version: unknown }).version !== 1 ||
+      if (parsed === null || typeof parsed !== "object" ||
+          !("version" in parsed) || (parsed as { version: unknown }).version !== 1 ||
           !("sessions" in parsed) || !Array.isArray((parsed as { sessions: unknown }).sessions)) {
         throw new Error("Unsupported research store format");
       }
       const sessions = (parsed as PersistedResearchState).sessions;
-      if (sessions.length > 5000 || sessions.some(item => item === null || typeof item !== "object" || typeof item.id !== "string" || typeof item.idempotencyKey !== "string" || !Array.isArray(item.evidence) || !Array.isArray(item.claims))) throw new Error("Research store contains invalid session records");
-      this.state = { version: 1, sessions: Object.freeze(sessions) };
+      if (
+        sessions.length > 5000 ||
+        sessions.some(item =>
+          item === null ||
+          typeof item !== "object" ||
+          typeof item.id !== "string" ||
+          typeof item.idempotencyKey !== "string" ||
+          !Array.isArray(item.evidence) ||
+          !Array.isArray(item.claims)
+        ) ||
+        new Set(sessions.map(item => item.id)).size !== sessions.length ||
+        new Set(sessions.map(item => item.idempotencyKey)).size !== sessions.length
+      ) {
+        throw new Error("Research store contains invalid or duplicate session records");
+      }
+      this.state = { version: 1, sessions: Object.freeze(sessions.map(freezeSession)) };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Research store could not be loaded safely");
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new Error("Research store could not be loaded safely");
+      }
       this.state = { version: 1, sessions: [] };
     }
     this.loaded = true;
@@ -132,29 +161,110 @@ export class JsonResearchStore implements ResearchStore {
     try { return await operation(); } finally { release(); }
   }
 
+  private async acquireLock(): Promise<ResearchStoreLock> {
+    const startedAt = Date.now();
+    await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 });
+    while (Date.now() - startedAt < RESEARCH_LOCK_TIMEOUT_MS) {
+      const nonce = randomUUID();
+      try {
+        const handle = await open(this.lockPath, "wx", 0o600);
+        try {
+          await handle.writeFile(JSON.stringify({ nonce, pid: process.pid, createdAt: new Date().toISOString() }), "utf8");
+          await handle.sync();
+          return { nonce, path: this.lockPath, handle };
+        } catch (error) {
+          await handle.close().catch(() => undefined);
+          await unlink(this.lockPath).catch(() => undefined);
+          throw error;
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          throw new Error("Research store lock could not be acquired");
+        }
+        await new Promise(resolveDelay => setTimeout(resolveDelay, RESEARCH_LOCK_RETRY_MS));
+      }
+    }
+    throw new Error("Research store is locked by another process; verify the owner before removing its lock file");
+  }
+
+  private async releaseLock(lock: ResearchStoreLock): Promise<void> {
+    await lock.handle.close().catch(() => undefined);
+    try {
+      const raw = await readFile(lock.path, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        "nonce" in parsed &&
+        (parsed as { nonce: unknown }).nonce === lock.nonce
+      ) {
+        await unlink(lock.path);
+      }
+    } catch {
+      // A missing or replaced lock is not removed by this owner.
+    }
+  }
+
+  private async persist(next: readonly ResearchSession[]): Promise<void> {
+    const temporaryPath = this.filePath + "." + randomUUID() + ".tmp";
+    const payload = JSON.stringify({ version: 1, sessions: next } satisfies PersistedResearchState);
+    if (Buffer.byteLength(payload, "utf8") > MAX_RESEARCH_STORE_BYTES) {
+      throw new Error("Research store capacity in bytes reached");
+    }
+    let temporaryHandle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      temporaryHandle = await open(temporaryPath, "wx", 0o600);
+      await temporaryHandle.writeFile(payload, "utf8");
+      await temporaryHandle.sync();
+      await temporaryHandle.close();
+      temporaryHandle = undefined;
+      await rename(temporaryPath, this.filePath);
+      try {
+        const directoryHandle = await open(dirname(this.filePath), "r");
+        try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
+      } catch {
+        // Some supported filesystems do not expose directory fsync.
+      }
+    } catch {
+      await temporaryHandle?.close().catch(() => undefined);
+      await unlink(temporaryPath).catch(() => undefined);
+      throw new Error("Research state could not be committed");
+    }
+  }
+
   async list(): Promise<readonly ResearchSession[]> {
-    return this.serialized(async () => { await this.ensureLoaded(); return Object.freeze([...this.state.sessions]); });
+    return this.serialized(async () => {
+      await this.reloadFromDisk();
+      return Object.freeze([...this.state.sessions]);
+    });
   }
+
   async get(id: string): Promise<ResearchSession | null> {
-    return this.serialized(async () => { await this.ensureLoaded(); return this.state.sessions.find(item => item.id === id) ?? null; });
+    return this.serialized(async () => {
+      await this.reloadFromDisk();
+      return this.state.sessions.find(item => item.id === id) ?? null;
+    });
   }
+
   async put(session: ResearchSession): Promise<void> {
     await this.serialized(async () => {
-      await this.ensureLoaded();
-      const next = this.state.sessions.filter(item => item.id !== session.id);
-      next.push(freezeSession(session));
-      if (next.length > 5000) throw new Error("Research session capacity reached");
-      await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 });
-      const temporary = this.filePath + "." + randomUUID() + ".tmp";
-      const payload = JSON.stringify({ version: 1, sessions: next } satisfies PersistedResearchState);
+      const lock = await this.acquireLock();
       try {
-        await writeFile(temporary, payload, { encoding: "utf8", mode: 0o600, flag: "wx" });
-        await rename(temporary, this.filePath);
-      } catch {
-        await import("node:fs/promises").then(fs => fs.rm(temporary, { force: true })).catch(() => undefined);
-        throw new Error("Research state could not be committed");
+        await this.reloadFromDisk();
+        const next = this.state.sessions.filter(item => item.id !== session.id);
+        next.push(freezeSession(session));
+        if (next.length > 5000) throw new Error("Research session capacity reached");
+        const duplicateIdempotencyKey = next.find(item =>
+          item.id !== session.id && item.idempotencyKey === session.idempotencyKey
+        );
+        if (duplicateIdempotencyKey !== undefined) {
+          throw new Error("Research idempotency key is already owned by another session");
+        }
+        await this.persist(next);
+        this.state = { version: 1, sessions: Object.freeze(next) };
+      } finally {
+        await this.releaseLock(lock);
       }
-      this.state = { version: 1, sessions: Object.freeze(next) };
     });
   }
 }
