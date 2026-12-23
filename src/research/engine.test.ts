@@ -33,6 +33,48 @@ describe("AETHER research engine", () => {
     }
   });
 
+  it("serializes writes from independent store instances without losing sessions", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "aether-multi-store-"));
+    const path = join(directory, "research.json");
+    try {
+      const firstStore = new JsonResearchStore(path);
+      const secondStore = new JsonResearchStore(path);
+      const firstEngine = new AetherResearchEngine(firstStore);
+      const secondEngine = new AetherResearchEngine(secondStore);
+      const [first, second] = await Promise.all([
+        firstEngine.create({ goal: "First", scope: "Concurrent", idempotencyKey: "multi-001" }),
+        secondEngine.create({ goal: "Second", scope: "Concurrent", idempotencyKey: "multi-002" })
+      ]);
+      const reader = new JsonResearchStore(path);
+      expect((await reader.list()).map(item => item.id).sort()).toEqual([first.id, second.id].sort());
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects stale session snapshots instead of silently overwriting newer state", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "aether-stale-store-"));
+    const path = join(directory, "research.json");
+    try {
+      const store = new JsonResearchStore(path);
+      const engine = new AetherResearchEngine(store);
+      const created = await engine.create({ goal: "Stale", scope: "Conflict", idempotencyKey: "stale-001" });
+      const stale = await store.get(created.id);
+      if (stale === null) throw new Error("Created session disappeared");
+      const updated = await engine.addEvidence(created.id, {
+        evidenceId: "e-new", kind: "test", title: "New evidence", reference: "test://new"
+      });
+      await expect(store.put({
+        ...stale,
+        status: "error",
+        updatedAt: new Date(Date.parse(updated.updatedAt) - 1000).toISOString()
+      })).rejects.toThrow(/changed concurrently/);
+      expect((await store.get(created.id))?.evidence).toHaveLength(1);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("requires evidence for supported claims and validates evidence references", async () => {
     const engine = new AetherResearchEngine(new MemoryResearchStore());
     const session = await engine.create({ goal: "Test", scope: "Test", idempotencyKey: "claim-001" });
