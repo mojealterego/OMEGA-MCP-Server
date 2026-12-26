@@ -263,7 +263,8 @@ Set the following environment variables in the deployment secret manager or prot
 | Blender | `OMEGA_BLENDER_MCP_URL` | `OMEGA_BLENDER_MCP_TOKEN` |
 | Houdini | `OMEGA_HOUDINI_MCP_URL` | `OMEGA_HOUDINI_MCP_TOKEN` |
 | GDevelop adapter (not supplied) | `OMEGA_GDEVELOP_MCP_URL` | `OMEGA_GDEVELOP_MCP_TOKEN` |
-| New Math Engine MCP | `OMEGA_MATH_MCP_URL` | `OMEGA_MATH_MCP_TOKEN` |
+| Local New Math Engine repository bridge | `OMEGA_NEW_MATH_ENGINE_ROOT` | not required |
+| Optional external mathematical MCP | `OMEGA_MATH_MCP_URL` | `OMEGA_MATH_MCP_TOKEN` |
 | 3D asset service | `OMEGA_ASSET_MCP_URL` | `OMEGA_ASSET_MCP_TOKEN` |
 | Knowledge & Projects P17 | `OMEGA_KNOWLEDGE_MCP_URL` | `OMEGA_KNOWLEDGE_MCP_TOKEN` |
 
@@ -306,6 +307,23 @@ The gateway validates `plugin.json`, `runtime/server.py` and the 24-role registr
 export OMEGA_GAMEDEV_AGENT_FORWARD_ENV="OPENAI_API_KEY,ANTHROPIC_API_KEY,GAMEDEV_AGENT_CONFIG"
 ```
 Only those named variables are eligible for forwarding. The GameDev Agent remains a local stdio process; its skill catalog and safety annotations are exposed through the OMEGA gateway.
+
+### Connect the private New Math Engine repository
+
+The repository [mojealterego/New-Math-Engine](https://github.com/mojealterego/New-Math-Engine) has its own local stdio MCP bridge at `integrations/omega-mcp/server.py`. Set `OMEGA_NEW_MATH_ENGINE_ROOT` to an absolute checkout path on the same host as OMEGA:
+
+```bash
+export OMEGA_NEW_MATH_ENGINE_ROOT="/absolute/path/to/New-Math-Engine"
+```
+
+The gateway verifies the repository identity, v64 release metadata, v64 gate status, the v65 open-acceptance ledger and the fixed runner before starting `python -B integrations/omega-mcp/server.py`. The bridge exposes two tools:
+
+- `new_math_engine_status` — report exact v64 and v65 repository status, including missing archive/certificate artifacts.
+- `new_math_engine_run_v65_tests` — run only `python -B src/msc2020-00a05/run_v65_checks.py --skip-replay`, with a 120-second process limit, bounded output and no inherited provider/API credentials.
+
+The focused test tool does not recover the v64 archive, create certificates or run formal proof replay. A passing test run is not proof acceptance. The repository currently reports v64 as `PARTIAL_G1` and v65 as `IN PROGRESS — NOT ACCEPTED`; the bridge preserves that status instead of promoting source files or test counts to theorem completion.
+
+The optional external mathematical MCP is a separate adapter (`math-remote`) using `OMEGA_MATH_MCP_URL` and `OMEGA_MATH_MCP_TOKEN`. Do not point that URL at the local repository path.
 
 ### Mathematics source catalog
 
