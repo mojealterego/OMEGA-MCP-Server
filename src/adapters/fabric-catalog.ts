@@ -149,11 +149,12 @@ export function getFabricCatalog(
   }));
 }
 
-export type FabricToolAccess = "read" | "write" | "execute";
+export type FabricToolAccess = "read" | "write" | "external" | "execute";
 
 export interface FabricToolAnnotations {
   readonly readOnlyHint?: boolean;
   readonly destructiveHint?: boolean;
+  readonly openWorldHint?: boolean;
 }
 
 export function isFabricToolAllowed(
@@ -163,5 +164,14 @@ export function isFabricToolAllowed(
 ): boolean {
   if (access === "read") return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
   if (access === "execute") return annotations?.destructiveHint === true && annotations.readOnlyHint !== true && confirmDestructive;
-  return access === "write" && annotations?.readOnlyHint === false && annotations?.destructiveHint === false;
+  if (access === "external") {
+    return annotations?.readOnlyHint === false &&
+      annotations.destructiveHint === false &&
+      annotations.openWorldHint === true &&
+      confirmDestructive;
+  }
+  return access === "write" &&
+    annotations?.readOnlyHint === false &&
+    annotations.destructiveHint === false &&
+    annotations.openWorldHint !== true;
 }
