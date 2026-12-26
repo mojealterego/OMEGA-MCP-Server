@@ -227,7 +227,7 @@ export class FabricGateway {
   }
 
   private async connect(definition: FabricAdapterDefinition, signal: AbortSignal): Promise<UpstreamClient> {
-    const client = new Client({ name: "omega-fabric-gateway", version: "0.1.0" });
+    const client = new Client({ name: "omega-fabric-gateway", version: "0.1.0" }, { versionNegotiation: { mode: "auto" } });
     if (definition.kind === "local-stdio") {
       const root = await validateGameDevAgentRoot(this.env[definition.rootEnv ?? ""]);
       const transport = new StdioClientTransport({
