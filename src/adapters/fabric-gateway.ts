@@ -271,11 +271,13 @@ export class FabricGateway {
     if (projectId !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(projectId))) {
       throw new Error("Invalid project identity");
     }
+    let schedulingProjectId = projectId ?? "default";
     if (definition.id === "gamedev-shared") {
       const configuredPin = getMcpProjectPin(this.env[definition.endpointEnv ?? ""]);
       if (!configuredPin || projectId?.toLowerCase() !== configuredPin) {
         throw new Error("Shared GameDev MCP calls require projectId equal to the configured endpoint's project pin");
       }
+      schedulingProjectId = configuredPin;
     }
     const started = performance.now();
     try {
@@ -288,8 +290,8 @@ export class FabricGateway {
           await upstream.close();
         }
       }, {
-        deadlineMs: this.deadlineMs,
-        serialKey: `fabric:${adapterId}:${projectId ?? "default"}`
+        deadlineMs: definition.id === "math-engine" ? 120_000 : this.deadlineMs,
+        serialKey: `fabric:${adapterId}:${schedulingProjectId}`
       });
       this.connectionStates.set(adapterId, "connected");
       this.telemetry.emit({ event: "fabric_upstream_call", outcome: "success", durationMs: performance.now() - started });
