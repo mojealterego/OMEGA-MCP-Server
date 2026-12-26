@@ -80,12 +80,20 @@ export const FABRIC_ADAPTERS: readonly FabricAdapterDefinition[] = Object.freeze
   }),
   Object.freeze({
     id: "math-engine",
-    displayName: "New Math Engine / Mathematical MCP",
+    displayName: "New Math Engine — local repository bridge",
+    domain: "math",
+    kind: "local-stdio",
+    rootEnv: "OMEGA_NEW_MATH_ENGINE_ROOT",
+    notes: "Starts the fixed integrations/omega-mcp/server.py bridge from the validated private New-Math-Engine checkout. Exposes exact v64/v65 status and the fixed offline v65 focused-test runner; it does not claim proof acceptance."
+  }),
+  Object.freeze({
+    id: "math-remote",
+    displayName: "External Mathematical MCP Service",
     domain: "math",
     kind: "streamable-http",
     endpointEnv: "OMEGA_MATH_MCP_URL",
     tokenEnv: "OMEGA_MATH_MCP_TOKEN",
-    notes: "Connects an independently deployed mathematical MCP service; the repository index alone is not an executable solver."
+    notes: "Optional independent remote mathematical MCP service; kept separate from the local New Math Engine repository bridge."
   }),
   Object.freeze({
     id: "asset-pipeline",
