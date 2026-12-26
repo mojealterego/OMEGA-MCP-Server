@@ -41,6 +41,13 @@ describe("HTTP client registry configuration", () => {
     ]);
   });
 
+  it("accepts isolated GameDev and upstream fabric capability scopes", () => {
+    const [client] = parseClientCredentials(JSON.stringify([
+      rawClient({ scopes: ["fabric.read", "fabric.write", "fabric.execute"] })
+    ]), now);
+    expect(client?.scopes).toEqual(["mcp.invoke", "fabric.read", "fabric.write", "fabric.execute"]);
+  });
+
   it("rejects malformed, oversized and empty registries", () => {
     expect(() => parseClientCredentials("", now)).toThrow();
     expect(() => parseClientCredentials("not-json", now)).toThrow();
