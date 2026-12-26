@@ -2,7 +2,9 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { allowedAgentEnvironment, validateGameDevAgentRoot } from "./fabric-gateway.js";
+import { allowedAgentEnvironment, validateGameDevAgentRoot, FabricGateway } from "./fabric-gateway.js";
+import { BoundedScheduler } from "../core/scheduler.js";
+import { MemoryTelemetry } from "../core/telemetry.js";
 
 const temporaryRoots: string[] = [];
 
@@ -72,6 +74,16 @@ describe("shared engine host project-pin routing", () => {
     const module = await import("./fabric-catalog.js");
     expect(module.hasProjectPinnedMcpPath("http://127.0.0.1:8080/")).toBe(false);
     expect(module.hasProjectPinnedMcpPath("http://127.0.0.1:8080/p/invalid")).toBe(false);
+  });
+
+  it("requires the caller project identity to equal the shared host's configured pin", async () => {
+    const gateway = new FabricGateway(
+      new BoundedScheduler(1, 1),
+      new MemoryTelemetry(),
+      { OMEGA_GAMEDEV_MCP_URL: "http://127.0.0.1:8080/p/0123abcd" }
+    );
+    await expect(gateway.listTools("gamedev-shared")).rejects.toThrow(/projectId equal to the configured endpoint/);
+    await expect(gateway.listTools("gamedev-shared", "deadbeef")).rejects.toThrow(/projectId equal to the configured endpoint/);
   });
 });
 
