@@ -83,6 +83,78 @@ export function allowedAgentEnvironment(env: NodeJS.ProcessEnv): Record<string, 
   return result;
 }
 
+export async function validateNewMathEngineRoot(rawRoot: string | undefined): Promise<string> {
+  if (!rawRoot || rawRoot.trim() === "" || rawRoot.length > 2048 || !isAbsolute(rawRoot)) {
+    throw new Error("New Math Engine root must be configured as an absolute local path");
+  }
+  const root = await realpath(rawRoot);
+  const required = [
+    "README.md",
+    "releases/v64/release.json",
+    "releases/v65/EXECUTION_STATUS.md",
+    "src/msc2020-00a05/v64_gate.json",
+    "src/msc2020-00a05/run_v65_checks.py",
+    "src/msc2020-00a05/pra65_task_queue.py",
+    "src/msc2020-00a05/pra65_machine_obligations.py",
+    "integrations/omega-mcp/server.py"
+  ] as const;
+  const resolved = await Promise.all(required.map(async relativePath => {
+    const target = await realpath(resolve(root, relativePath));
+    const rel = relative(root, target);
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new Error("New Math Engine package contains a path outside its root");
+    }
+    const metadata = await stat(target);
+    if (!metadata.isFile() || metadata.size > 2 * 1024 * 1024) {
+      throw new Error("New Math Engine package contains an invalid or oversized required artifact");
+    }
+    return { relativePath, target };
+  }));
+  const files = new Map(resolved.map(item => [item.relativePath, item.target]));
+  const [readme, releaseText, gateText, acceptance] = await Promise.all([
+    readFile(files.get("README.md")!, { encoding: "utf8" }),
+    readFile(files.get("releases/v64/release.json")!, { encoding: "utf8" }),
+    readFile(files.get("src/msc2020-00a05/v64_gate.json")!, { encoding: "utf8" }),
+    readFile(files.get("releases/v65/EXECUTION_STATUS.md")!, { encoding: "utf8" })
+  ]);
+  if (Buffer.byteLength(readme, "utf8") > 256 * 1024 ||
+      Buffer.byteLength(releaseText, "utf8") > 64 * 1024 ||
+      Buffer.byteLength(gateText, "utf8") > 256 * 1024 ||
+      Buffer.byteLength(acceptance, "utf8") > 256 * 1024) {
+    throw new Error("New Math Engine package metadata exceeds its size limit");
+  }
+  let release: unknown;
+  let gate: unknown;
+  try {
+    release = JSON.parse(releaseText);
+    gate = JSON.parse(gateText);
+  } catch {
+    throw new Error("New Math Engine release metadata is malformed");
+  }
+  if (!readme.startsWith("# New Math Engine") ||
+      release === null || typeof release !== "object" ||
+      !("version" in release) || release.version !== 64 ||
+      !("msc" in release) || release.msc !== "00A05" ||
+      !("status" in release) || release.status !== "PARTIAL_G1" ||
+      !("full_gate_exit" in release) || release.full_gate_exit !== 2 ||
+      gate === null || typeof gate !== "object" ||
+      !("full_acceptance" in gate) || gate.full_acceptance !== false ||
+      !acceptance.includes("IN PROGRESS — NOT ACCEPTED") ||
+      !acceptance.toLowerCase().includes("no machine proof certificate")) {
+    throw new Error("New Math Engine release or open-proof acceptance state is not the reviewed version");
+  }
+  return root;
+}
+
+function allowedNewMathEngineEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = { PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" };
+  for (const name of SAFE_BASE_ENV) {
+    const value = env[name];
+    if (typeof value === "string" && value.length > 0 && value.length <= 8192) result[name] = value;
+  }
+  return result;
+}
+
 export async function validateGameDevAgentRoot(rawRoot: string | undefined): Promise<string> {
   if (!rawRoot || rawRoot.trim() === "" || rawRoot.length > 2048 || !isAbsolute(rawRoot)) {
     throw new Error("GameDev Agent root must be configured as an absolute local path");
@@ -235,12 +307,21 @@ export class FabricGateway {
   private async connect(definition: FabricAdapterDefinition, signal: AbortSignal): Promise<UpstreamClient> {
     const client = new Client({ name: "omega-fabric-gateway", version: "0.1.0" }, { versionNegotiation: { mode: "auto" } });
     if (definition.kind === "local-stdio") {
-      const root = await validateGameDevAgentRoot(this.env[definition.rootEnv ?? ""]);
+      const root = definition.id === "gamedev-agent"
+        ? await validateGameDevAgentRoot(this.env[definition.rootEnv ?? ""])
+        : definition.id === "math-engine"
+          ? await validateNewMathEngineRoot(this.env[definition.rootEnv ?? ""])
+          : (() => { throw new Error("No local process binding exists for this adapter"); })();
+      const isGameDevAgent = definition.id === "gamedev-agent";
       const transport = new StdioClientTransport({
         command: process.platform === "win32" ? "python" : "python3",
-        args: ["-B", "-m", "runtime.server"],
+        args: isGameDevAgent
+          ? ["-B", "-m", "runtime.server"]
+          : ["-B", "integrations/omega-mcp/server.py"],
         cwd: root,
-        env: allowedAgentEnvironment(this.env),
+        env: isGameDevAgent
+          ? allowedAgentEnvironment(this.env)
+          : allowedNewMathEngineEnvironment(this.env),
         stderr: "pipe"
       });
       transport.stderr?.on("data", () => {
