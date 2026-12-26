@@ -97,13 +97,19 @@ export async function validateGameDevAgentRoot(rawRoot: string | undefined): Pro
       throw new Error("GameDev Agent package contains a path outside its root");
     }
   }
+  const [manifestStat, serverStat, registryStat] = await Promise.all([
+    stat(manifestPath),
+    stat(serverPath),
+    stat(registryPath)
+  ]);
+  if (!manifestStat.isFile() || !serverStat.isFile() || !registryStat.isFile() ||
+      manifestStat.size > 64 * 1024 || registryStat.size > 256 * 1024) {
+    throw new Error("GameDev Agent package metadata or runtime entry is not a bounded regular file");
+  }
   const [manifestText, registryText] = await Promise.all([
     readFile(manifestPath, { encoding: "utf8" }),
     readFile(registryPath, { encoding: "utf8" })
   ]);
-  if (Buffer.byteLength(manifestText, "utf8") > 64 * 1024 || Buffer.byteLength(registryText, "utf8") > 256 * 1024) {
-    throw new Error("GameDev Agent package metadata exceeds its size limit");
-  }
   const manifest: unknown = JSON.parse(manifestText);
   const registry: unknown = JSON.parse(registryText);
   if (manifest === null || typeof manifest !== "object" || !("name" in manifest) || manifest.name !== "awesome-gamedev-agent") {
@@ -231,7 +237,7 @@ export class FabricGateway {
     if (definition.kind === "local-stdio") {
       const root = await validateGameDevAgentRoot(this.env[definition.rootEnv ?? ""]);
       const transport = new StdioClientTransport({
-        command: "python3",
+        command: process.platform === "win32" ? "python" : "python3",
         args: ["-B", "-m", "runtime.server"],
         cwd: root,
         env: allowedAgentEnvironment(this.env),
