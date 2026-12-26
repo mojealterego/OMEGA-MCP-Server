@@ -4,9 +4,11 @@ import { getEngineCatalog } from "./engine-catalog.js";
 describe("getEngineCatalog", () => {
   it("reports all supported engine families without claiming unconfigured endpoints are live", () => {
     const catalog = getEngineCatalog({});
-    expect(catalog.map(engine => engine.id)).toEqual(["unity", "unreal", "godot", "gdevelop"]);
+    expect(catalog.map(engine => engine.id)).toEqual(["unity", "unreal", "godot", "blender", "houdini", "gdevelop"]);
     expect(catalog.find(engine => engine.id === "unity")?.status).toBe("endpoint_not_configured");
     expect(catalog.find(engine => engine.id === "gdevelop")?.status).toBe("plugin_missing");
+    expect(catalog.find(engine => engine.id === "blender")?.status).toBe("endpoint_not_configured");
+    expect(catalog.find(engine => engine.id === "houdini")?.status).toBe("endpoint_not_configured");
     expect(catalog.every(engine => engine.endpointConfigured === false)).toBe(true);
   });
 
@@ -39,6 +41,16 @@ describe("getEngineCatalog", () => {
     });
     expect(catalog.find(engine => engine.id === "unreal")?.endpointConfigured).toBe(true);
     expect(catalog.find(engine => engine.id === "gdevelop")?.status).toBe("shared_host_available");
+  });
+
+  it("configures Blender and Houdini through separate host endpoints", () => {
+    const catalog = getEngineCatalog({
+      OMEGA_BLENDER_MCP_URL: "https://blender-gateway.example/mcp",
+      OMEGA_HOUDINI_MCP_URL: "http://localhost:9002/mcp"
+    });
+    expect(catalog.find(engine => engine.id === "blender")?.endpointConfigured).toBe(true);
+    expect(catalog.find(engine => engine.id === "houdini")?.endpointConfigured).toBe(true);
+    expect(catalog.find(engine => engine.id === "unity")?.endpointConfigured).toBe(false);
   });
 
   it("returns immutable catalog records", () => {
