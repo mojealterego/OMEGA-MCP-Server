@@ -1,4 +1,4 @@
-export type EngineId = "unity" | "unreal" | "godot" | "gdevelop";
+export type EngineId = "unity" | "unreal" | "godot" | "gdevelop" | "blender" | "houdini";
 
 export type EngineAdapterStatus =
   | "shared_host_available"
@@ -9,7 +9,7 @@ export type EngineAdapterStatus =
 export interface EngineAdapterRecord {
   readonly id: EngineId;
   readonly displayName: string;
-  readonly host: "gamedev-mcp-server" | "unity-mcp-python" | "gdevelop-adapter";
+  readonly host: "gamedev-mcp-server" | "unity-mcp-python" | "gdevelop-adapter" | "blender-mcp" | "houdini-mcp";
   readonly status: EngineAdapterStatus;
   readonly endpointConfigured: boolean;
   readonly canonicalPluginRepository: string | null;
@@ -47,6 +47,24 @@ const ENGINE_DEFINITIONS: readonly Omit<EngineAdapterRecord, "status" | "endpoin
     notes: "The shared GameDev MCP host supports Godot plugins. Godot Orchestrator is a visual-scripting addon, not itself an MCP server."
   },
   {
+    id: "blender",
+    displayName: "Blender",
+    host: "blender-mcp",
+    canonicalPluginRepository: null,
+    alternatePluginRepositories: [],
+    capabilities: ["scene-inspection", "objects", "meshes", "materials", "modifiers", "geometry-nodes", "rigging", "animation", "rendering", "asset-export"],
+    notes: "Independent Blender MCP endpoint. Configuration alone does not prove an installed plugin or active editor session."
+  },
+  {
+    id: "houdini",
+    displayName: "Houdini",
+    host: "houdini-mcp",
+    canonicalPluginRepository: null,
+    alternatePluginRepositories: [],
+    capabilities: ["scene-inspection", "nodes", "procedural-geometry", "simulation", "vfx", "rendering", "asset-export"],
+    notes: "Independent Houdini MCP endpoint. Configuration alone does not prove a running Houdini session."
+  },
+  {
     id: "gdevelop",
     displayName: "GDevelop",
     host: "gdevelop-adapter",
@@ -78,7 +96,11 @@ export function getEngineCatalog(env: NodeJS.ProcessEnv = process.env): readonly
       ? sharedEndpoint || unityPythonEndpoint
       : definition.id === "gdevelop"
         ? isSafeLocalOrHttpsEndpoint(env.OMEGA_GDEVELOP_MCP_URL)
-        : sharedEndpoint;
+        : definition.id === "blender"
+          ? isSafeLocalOrHttpsEndpoint(env.OMEGA_BLENDER_MCP_URL)
+          : definition.id === "houdini"
+            ? isSafeLocalOrHttpsEndpoint(env.OMEGA_HOUDINI_MCP_URL)
+            : sharedEndpoint;
 
     let status: EngineAdapterStatus;
     if (definition.id === "gdevelop" && !env.OMEGA_GDEVELOP_MCP_URL) {
