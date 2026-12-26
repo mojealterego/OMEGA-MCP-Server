@@ -153,11 +153,19 @@ export function getFabricCatalog(
   connectionStates: ReadonlyMap<string, "connected" | "connection_error"> = new Map()
 ): readonly FabricAdapterView[] {
   return Object.freeze(FABRIC_ADAPTERS.map(definition => {
+    const endpoint = validateMcpEndpoint(env[definition.endpointEnv ?? ""]);
     const endpointConfigured = definition.kind === "local-stdio"
       ? typeof env[definition.rootEnv ?? ""] === "string" && (env[definition.rootEnv ?? ""] ?? "").trim() !== ""
-      : validateMcpEndpoint(env[definition.endpointEnv ?? ""]) !== undefined;
-    const authConfigured = definition.kind === "local-stdio" ||
-      (typeof env[definition.tokenEnv ?? ""] === "string" && (env[definition.tokenEnv ?? ""] ?? "").length > 0);
+      : definition.id === "gamedev-shared"
+        ? hasProjectPinnedMcpPath(env[definition.endpointEnv ?? ""])
+        : endpoint !== undefined;
+    const token = env[definition.tokenEnv ?? ""];
+    const authConfigured = definition.kind === "local-stdio" || (
+      endpoint !== undefined &&
+      (new URL(endpoint).protocol !== "https:"
+        ? token === undefined || token.length <= 4096
+        : typeof token === "string" && token.length >= 32 && token.length <= 4096)
+    );
     const last = connectionStates.get(definition.id);
     const status: FabricAdapterStatus = endpointConfigured && authConfigured
       ? (last ?? "configured_unverified")
