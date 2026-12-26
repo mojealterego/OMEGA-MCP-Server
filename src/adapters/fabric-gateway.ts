@@ -162,6 +162,7 @@ export class FabricGateway {
     readonly arguments: Record<string, unknown>;
     readonly access: FabricToolAccess;
     readonly confirmDestructive?: boolean;
+    readonly confirmExternal?: boolean;
     readonly projectId?: string;
   }) {
     if (!TOOL_NAME.test(input.toolName)) throw new Error("Invalid upstream tool name");
@@ -175,7 +176,8 @@ export class FabricGateway {
       const matching = catalog.tools.filter(item => item.name === input.toolName);
       if (matching.length !== 1) throw new Error("Upstream tool was not uniquely discovered");
       const selected = matching[0];
-      if (!selected || !isFabricToolAllowed(input.access, selected.annotations, input.confirmDestructive === true)) {
+      const confirmation = input.access === "external" ? input.confirmExternal === true : input.confirmDestructive === true;
+      if (!selected || !isFabricToolAllowed(input.access, selected.annotations, confirmation)) {
         throw new Error("Upstream tool access is denied by its declared safety annotations");
       }
       const output = await client.callTool({ name: input.toolName, arguments: input.arguments });
