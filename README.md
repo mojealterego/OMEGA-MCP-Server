@@ -268,6 +268,32 @@ Set the following environment variables in the deployment secret manager or prot
 
 HTTPS requires a dedicated bearer token of 32–4096 characters. Plain HTTP is accepted only for localhost/127.0.0.1/::1. URLs containing user information, query strings or fragments are rejected. A configured endpoint is not considered connected until an MCP operation succeeds.
 
+### Connect Unity / Unreal / Godot through the shared host
+
+The account repository [GameDev-MCP-Server](https://github.com/mojealterego/GameDev-MCP-Server) is an Apache-2.0 fork of the engine-agnostic upstream host. It speaks MCP to OMEGA and SignalR to the installed Unity, Unreal or Godot editor plugin. The inspected fork currently targets .NET 9 and McpPlugin 8.6.0; plugin compatibility must be checked against the exact host release.
+
+Use the project's own pin and port. From the engine project folder, run the host configure command for a chosen agent:
+
+```bash
+gamedev-mcp-server configure --agent codex --transport http --project "/absolute/path/to/engine-project"
+```
+
+The command writes the selected agent's MCP configuration and prints the derived project pin and port. Reuse the resulting URL; do not assume port 8080 or invent the pin. The pinned URL has the form:
+
+```text
+http://127.0.0.1:<resolved-port>/p/<8-hex-project-pin>
+```
+
+Start the host for that project:
+
+```bash
+gamedev-mcp-server --client-transport streamableHttp --port <resolved-port> --bind loopback --auth none
+```
+
+Configure the editor plugin to point at the same host and port, then set OMEGA's `OMEGA_GAMEDEV_MCP_URL` to the exact pinned URL. Calls to `gamedev-shared` must include `projectId` equal to the exact eight-hex pin in that URL. The gateway rejects a missing or mismatched project identity before opening a network request. This prevents a caller from accidentally addressing an arbitrary editor project when multiple editors are connected to the host.
+
+One OMEGA process currently has one configured shared-engine endpoint (one pinned project). Multi-project routing requires a trusted project-to-endpoint map and independent isolation tests; a scheduler key is not a substitute for project routing.
+
 ### Configure Awesome GameDev Agent
 
 Extract the reviewed plugin archive into a stable local directory and set:
