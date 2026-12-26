@@ -1,8 +1,8 @@
 export type EngineId = "unity" | "unreal" | "godot" | "gdevelop" | "blender" | "houdini";
 
 export type EngineAdapterStatus =
-  | "shared_host_available"
-  | "independent_host_available"
+  | "shared_host_configured_unverified"
+  | "independent_host_configured_unverified"
   | "plugin_missing"
   | "endpoint_not_configured";
 
@@ -106,9 +106,11 @@ export function getEngineCatalog(env: NodeJS.ProcessEnv = process.env): readonly
     if (definition.id === "gdevelop" && !env.OMEGA_GDEVELOP_MCP_URL) {
       status = "plugin_missing";
     } else if (definition.id === "unity" && unityPythonEndpoint && !sharedEndpoint) {
-      status = "independent_host_available";
+      status = "independent_host_configured_unverified";
+    } else if (endpointConfigured && definition.host === "gamedev-mcp-server") {
+      status = "shared_host_configured_unverified";
     } else if (endpointConfigured) {
-      status = "shared_host_available";
+      status = "independent_host_configured_unverified";
     } else {
       status = "endpoint_not_configured";
     }
