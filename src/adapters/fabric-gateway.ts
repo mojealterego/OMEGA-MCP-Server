@@ -22,6 +22,7 @@ const MAX_TOOL_RESULT_BYTES = 1024 * 1024;
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const SAFE_BASE_ENV = ["PATH", "HOME", "USERPROFILE", "TMP", "TEMP", "SYSTEMROOT", "WINDIR"] as const;
+const FORBIDDEN_FORWARDED_ENV = new Set(["NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "BASH_ENV", "ENV", "SHELL"]);
 
 export interface FabricToolSummary {
   readonly name: string;
@@ -69,7 +70,7 @@ export function allowedAgentEnvironment(env: NodeJS.ProcessEnv): Record<string, 
   const requested = env.OMEGA_GAMEDEV_AGENT_FORWARD_ENV ?? "";
   if (requested.length > 2048) throw new Error("GameDev Agent environment allowlist is too long");
   const names = requested.split(",").map(item => item.trim()).filter(Boolean);
-  if (names.length > 64 || new Set(names).size !== names.length || names.some(name => !ENV_NAME.test(name))) {
+  if (names.length > 64 || new Set(names).size !== names.length || names.some(name => !ENV_NAME.test(name) || FORBIDDEN_FORWARDED_ENV.has(name))) {
     throw new Error("GameDev Agent environment allowlist is invalid");
   }
   for (const name of names) {
@@ -167,6 +168,10 @@ export class FabricGateway {
     boundedJson(input.arguments, MAX_TOOL_ARGUMENT_BYTES, "Upstream tool arguments");
     return this.run(input.adapterId, input.projectId, async client => {
       const catalog = await client.listTools();
+      if (!Array.isArray(catalog.tools) || catalog.tools.length > MAX_TOOL_COUNT) {
+        throw new Error("Upstream tool catalog exceeds its item limit");
+      }
+      boundedJson(catalog.tools, MAX_TOOL_SCHEMA_BYTES, "Upstream tool catalog");
       const matching = catalog.tools.filter(item => item.name === input.toolName);
       if (matching.length !== 1) throw new Error("Upstream tool was not uniquely discovered");
       const selected = matching[0];
