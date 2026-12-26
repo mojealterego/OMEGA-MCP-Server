@@ -162,6 +162,6 @@ export function isFabricToolAllowed(
   confirmDestructive = false
 ): boolean {
   if (access === "read") return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
-  if (access === "execute") return annotations?.destructiveHint === true && confirmDestructive;
+  if (access === "execute") return annotations?.destructiveHint === true && annotations.readOnlyHint !== true && confirmDestructive;
   return access === "write" && annotations?.readOnlyHint === false && annotations?.destructiveHint === false;
 }
