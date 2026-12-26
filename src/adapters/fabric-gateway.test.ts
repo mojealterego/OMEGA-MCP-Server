@@ -1,0 +1,101 @@
+import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { allowedAgentEnvironment, validateGameDevAgentRoot } from "./fabric-gateway.js";
+
+const temporaryRoots: string[] = [];
+
+async function createValidPackage() {
+  const root = await mkdtemp(join(tmpdir(), "omega-gamedev-agent-"));
+  temporaryRoots.push(root);
+  await mkdir(join(root, "runtime"), { recursive: true });
+  await mkdir(join(root, "agents"), { recursive: true });
+  await writeFile(join(root, "plugin.json"), JSON.stringify({
+    name: "awesome-gamedev-agent",
+    version: "1.1.0"
+  }));
+  await writeFile(join(root, "runtime", "server.py"), "def main():\n    return 0\n");
+  await writeFile(join(root, "agents", "registry.json"), JSON.stringify({
+    agents: Array.from({ length: 24 }, (_, index) => ({ id: "agent_" + String(index).padStart(2, "0") }))
+  }));
+  return root;
+}
+
+afterEach(async () => {
+  await Promise.all(temporaryRoots.splice(0).map(path => rm(path, { recursive: true, force: true })));
+});
+
+describe("GameDev Agent package binding", () => {
+  it("accepts only a complete package with the expected identity and 24 valid roles", async () => {
+    const root = await createValidPackage();
+    await expect(validateGameDevAgentRoot(root)).resolves.toBe(root);
+  });
+
+  it("rejects a package with a different plugin identity", async () => {
+    const root = await createValidPackage();
+    await writeFile(join(root, "plugin.json"), JSON.stringify({ name: "other-plugin" }));
+    await expect(validateGameDevAgentRoot(root)).rejects.toThrow(/identity/);
+  });
+
+  it("rejects a registry with a missing role", async () => {
+    const root = await createValidPackage();
+    await writeFile(join(root, "agents", "registry.json"), JSON.stringify({ agents: [{ id: "producer" }] }));
+    await expect(validateGameDevAgentRoot(root)).rejects.toThrow(/role registry/);
+  });
+
+  it("rejects a symlinked runtime file that escapes the configured package root", async () => {
+    const root = await createValidPackage();
+    const outside = await mkdtemp(join(tmpdir(), "omega-outside-"));
+    temporaryRoots.push(outside);
+    const target = join(outside, "server.py");
+    await writeFile(target, "pass\n");
+    await rm(join(root, "runtime", "server.py"));
+    await symlink(target, join(root, "runtime", "server.py"));
+    await expect(validateGameDevAgentRoot(root)).rejects.toThrow(/outside its root/);
+  });
+
+  it("rejects relative, missing and oversized root values", async () => {
+    await expect(validateGameDevAgentRoot(undefined)).rejects.toThrow(/absolute local path/);
+    await expect(validateGameDevAgentRoot("relative/path")).rejects.toThrow(/absolute local path/);
+    await expect(validateGameDevAgentRoot("/" + "x".repeat(2050))).rejects.toThrow(/absolute local path/);
+  });
+});
+
+describe("GameDev Agent environment boundary", () => {
+  it("forwards only safe base values and explicitly allowlisted variables", () => {
+    const env = allowedAgentEnvironment({
+      PATH: "/usr/bin",
+      HOME: "/home/test",
+      DATABASE_PASSWORD: "must-not-cross",
+      OPENAI_API_KEY: "explicitly-allowed-secret",
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "OPENAI_API_KEY"
+    });
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.HOME).toBe("/home/test");
+    expect(env.OPENAI_API_KEY).toBe("explicitly-allowed-secret");
+    expect(env.DATABASE_PASSWORD).toBeUndefined();
+  });
+
+  it("rejects malformed or duplicate environment allowlist names", () => {
+    expect(() => allowedAgentEnvironment({
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "TOKEN,token"
+    })).toThrow(/allowlist is invalid/);
+    expect(() => allowedAgentEnvironment({
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "VALID,VALID"
+    })).toThrow(/allowlist is invalid/);
+  });
+
+  it("caps individual environment values and the allowlist size", () => {
+    const result = allowedAgentEnvironment({
+      PATH: "p".repeat(8193),
+      API_KEY: "k".repeat(8193),
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "API_KEY"
+    });
+    expect(result.PATH).toBeUndefined();
+    expect(result.API_KEY).toBeUndefined();
+    expect(() => allowedAgentEnvironment({
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "A".repeat(2049)
+    })).toThrow(/too long/);
+  });
+});
