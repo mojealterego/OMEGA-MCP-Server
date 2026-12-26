@@ -40,7 +40,7 @@ export const FABRIC_ADAPTERS: readonly FabricAdapterDefinition[] = Object.freeze
     kind: "streamable-http",
     endpointEnv: "OMEGA_GAMEDEV_MCP_URL",
     tokenEnv: "OMEGA_GAMEDEV_MCP_TOKEN",
-    notes: "Shared native host for configured Unity, Unreal and Godot editor plugins."
+    notes: "mojealterego/GameDev-MCP-Server (Apache-2.0 fork of IvanMurzak/GameDev-MCP-Server). Local Streamable HTTP host; configure a strict /p/<8-hex-project-pin> path. Unity-MCP2, Unreal-MCP and the upstream Godot plugin connect over SignalR."
   }),
   Object.freeze({
     id: "unity-python",
@@ -111,6 +111,18 @@ const ADAPTER_IDS = new Set(FABRIC_ADAPTERS.map(item => item.id));
 
 export function isFabricAdapterId(value: string): value is (typeof FABRIC_ADAPTERS)[number]["id"] {
   return ADAPTER_IDS.has(value);
+}
+
+export function hasProjectPinnedMcpPath(value: string | undefined): boolean {
+  const validated = validateMcpEndpoint(value);
+  if (!validated) return false;
+  const segments = new URL(validated).pathname.split("/").filter(Boolean);
+  for (let index = 0; index + 1 < segments.length; index++) {
+    if (segments[index]?.toLowerCase() === "p" && /^[a-fA-F0-9]{8}$/.test(segments[index + 1] ?? "")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function validateMcpEndpoint(value: string | undefined): string | undefined {
