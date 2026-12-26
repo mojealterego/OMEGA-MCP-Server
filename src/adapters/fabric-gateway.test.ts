@@ -46,6 +46,12 @@ describe("GameDev Agent package binding", () => {
     await expect(validateGameDevAgentRoot(root)).rejects.toThrow(/role registry/);
   });
 
+  it("rejects oversized metadata before JSON parsing", async () => {
+    const root = await createValidPackage();
+    await writeFile(join(root, "agents", "registry.json"), " ".repeat(256 * 1024 + 1));
+    await expect(validateGameDevAgentRoot(root)).rejects.toThrow(/bounded regular file/);
+  });
+
   it("rejects a symlinked runtime file that escapes the configured package root", async () => {
     const root = await createValidPackage();
     const outside = await mkdtemp(join(tmpdir(), "omega-outside-"));
