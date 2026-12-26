@@ -27,7 +27,7 @@ const researchEngine = new AetherResearchEngine(new JsonResearchStore(process.en
 const repositoryAdapter = createGitHubRepositoryAdapter();
 const gitLabRepositoryAdapter = createGitLabRepositoryAdapter();
 const fabricGateway = new FabricGateway(scheduler, telemetry, process.env, config.defaultDeadlineMs);
-const fabricAdapterIds = ["gamedev-agent", "gamedev-shared", "unity-python", "blender", "houdini", "gdevelop", "math-engine", "asset-pipeline", "knowledge-projects"] as const;
+const fabricAdapterIds = ["gamedev-agent", "gamedev-shared", "unity-python", "blender", "houdini", "gdevelop", "math-engine", "math-remote", "asset-pipeline", "knowledge-projects"] as const;
 
 for (const id of ["server-cas", "ocaf", "knowledge-projects", "omega-x", "newgpt", "omnicore"]) {
   adapters.register({ id, capabilities: [], enabled: false, status: "not_implemented" });
