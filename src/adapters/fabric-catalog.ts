@@ -1,0 +1,169 @@
+import { isIP } from "node:net";
+
+export type FabricAdapterKind = "local-stdio" | "streamable-http";
+export type FabricAdapterStatus =
+  | "not_configured"
+  | "configured_unverified"
+  | "connected"
+  | "connection_error";
+
+export interface FabricAdapterDefinition {
+  readonly id: string;
+  readonly displayName: string;
+  readonly domain: "gamedev" | "engine" | "math" | "assets" | "knowledge";
+  readonly kind: FabricAdapterKind;
+  readonly endpointEnv?: string;
+  readonly tokenEnv?: string;
+  readonly rootEnv?: string;
+  readonly notes: string;
+}
+
+export interface FabricAdapterView extends FabricAdapterDefinition {
+  readonly status: FabricAdapterStatus;
+  readonly endpointConfigured: boolean;
+  readonly authConfigured: boolean;
+}
+
+export const FABRIC_ADAPTERS: readonly FabricAdapterDefinition[] = Object.freeze([
+  Object.freeze({
+    id: "gamedev-agent",
+    displayName: "Awesome GameDev Agent",
+    domain: "gamedev",
+    kind: "local-stdio",
+    rootEnv: "OMEGA_GAMEDEV_AGENT_ROOT",
+    notes: "Starts only the pinned local Python package runtime through a fixed python3 command; does not spawn model-supplied commands."
+  }),
+  Object.freeze({
+    id: "gamedev-shared",
+    displayName: "Shared GameDev MCP host",
+    domain: "engine",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_GAMEDEV_MCP_URL",
+    tokenEnv: "OMEGA_GAMEDEV_MCP_TOKEN",
+    notes: "Shared native host for configured Unity, Unreal and Godot editor plugins."
+  }),
+  Object.freeze({
+    id: "unity-python",
+    displayName: "Unity Python MCP",
+    domain: "engine",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_UNITY_PYTHON_MCP_URL",
+    tokenEnv: "OMEGA_UNITY_PYTHON_MCP_TOKEN",
+    notes: "Independent FastMCP/WebSocket integration; kept separate from the shared SignalR host."
+  }),
+  Object.freeze({
+    id: "blender",
+    displayName: "Blender MCP",
+    domain: "engine",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_BLENDER_MCP_URL",
+    tokenEnv: "OMEGA_BLENDER_MCP_TOKEN",
+    notes: "Optional independent MCP bridge; an endpoint entry does not prove a Blender session is connected."
+  }),
+  Object.freeze({
+    id: "houdini",
+    displayName: "Houdini MCP",
+    domain: "engine",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_HOUDINI_MCP_URL",
+    tokenEnv: "OMEGA_HOUDINI_MCP_TOKEN",
+    notes: "Optional independent MCP bridge for procedural geometry and simulation."
+  }),
+  Object.freeze({
+    id: "gdevelop",
+    displayName: "GDevelop MCP",
+    domain: "engine",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_GDEVELOP_MCP_URL",
+    tokenEnv: "OMEGA_GDEVELOP_MCP_TOKEN",
+    notes: "A dedicated GDevelop MCP server is not included in the supplied materials; configure only after deploying a real adapter."
+  }),
+  Object.freeze({
+    id: "math-engine",
+    displayName: "New Math Engine / Mathematical MCP",
+    domain: "math",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_MATH_MCP_URL",
+    tokenEnv: "OMEGA_MATH_MCP_TOKEN",
+    notes: "Connects an independently deployed mathematical MCP service; the repository index alone is not an executable solver."
+  }),
+  Object.freeze({
+    id: "asset-pipeline",
+    displayName: "3D Asset Pipeline",
+    domain: "assets",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_ASSET_MCP_URL",
+    tokenEnv: "OMEGA_ASSET_MCP_TOKEN",
+    notes: "Optional asset ingestion, provenance, conversion and validation service."
+  }),
+  Object.freeze({
+    id: "knowledge-projects",
+    displayName: "Knowledge & Projects P17",
+    domain: "knowledge",
+    kind: "streamable-http",
+    endpointEnv: "OMEGA_KNOWLEDGE_MCP_URL",
+    tokenEnv: "OMEGA_KNOWLEDGE_MCP_TOKEN",
+    notes: "Optional knowledge/model-routing host; keep provider credentials local to the service."
+  })
+]);
+
+const ADAPTER_IDS = new Set(FABRIC_ADAPTERS.map(item => item.id));
+
+export function isFabricAdapterId(value: string): value is (typeof FABRIC_ADAPTERS)[number]["id"] {
+  return ADAPTER_IDS.has(value);
+}
+
+export function validateMcpEndpoint(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  if (value.length > 2048) return undefined;
+  try {
+    const parsed = new URL(value);
+    if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined;
+    if (parsed.protocol === "https:") return parsed.toString();
+    if (parsed.protocol !== "http:") return undefined;
+    const host = parsed.hostname.replace(/^\\[|\\]$/g, "").toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || (isIP(host) === 6 && host === "::1")) {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function getFabricCatalog(
+  env: NodeJS.ProcessEnv = process.env,
+  connectionStates: ReadonlyMap<string, "connected" | "connection_error"> = new Map()
+): readonly FabricAdapterView[] {
+  return Object.freeze(FABRIC_ADAPTERS.map(definition => {
+    const endpointConfigured = definition.kind === "local-stdio"
+      ? typeof env[definition.rootEnv ?? ""] === "string" && (env[definition.rootEnv ?? ""] ?? "").trim() !== ""
+      : validateMcpEndpoint(env[definition.endpointEnv ?? ""]) !== undefined;
+    const authConfigured = definition.kind === "local-stdio" ||
+      (typeof env[definition.tokenEnv ?? ""] === "string" && (env[definition.tokenEnv ?? ""] ?? "").length > 0);
+    const last = connectionStates.get(definition.id);
+    const status: FabricAdapterStatus = endpointConfigured && authConfigured
+      ? (last ?? "configured_unverified")
+      : "not_configured";
+    return Object.freeze({ ...definition, endpointConfigured, authConfigured, status });
+  }));
+}
+
+export type FabricToolAccess = "read" | "invoke" | "write" | "execute";
+
+export interface FabricToolAnnotations {
+  readonly readOnlyHint?: boolean;
+  readonly destructiveHint?: boolean;
+}
+
+export function isFabricToolAllowed(
+  access: FabricToolAccess,
+  annotations: FabricToolAnnotations | undefined,
+  confirmDestructive = false
+): boolean {
+  if (access === "read") return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
+  if (access === "execute") return annotations?.destructiveHint === true && confirmDestructive;
+  if (annotations?.destructiveHint === true || annotations?.readOnlyHint === true) return false;
+  if (access === "write") return annotations?.readOnlyHint === false;
+  return access === "invoke";
+}
