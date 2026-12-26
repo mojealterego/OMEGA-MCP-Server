@@ -203,6 +203,30 @@ export function createOmegaMcpServer(
     }
   });
 
+
+  server.registerTool("omega_fabric_external_tool", {
+    description: "Call a non-destructive upstream MCP tool marked openWorldHint=true. This includes model-provider probes and agent runs; it requires the high-risk scope and explicit confirmExternal=true.",
+    inputSchema: {
+      adapterId: z.enum(fabricAdapterIds),
+      toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+      arguments: z.record(z.string(), z.unknown()).default({}),
+      confirmExternal: z.boolean().default(false),
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricExecuteScope })
+  }, async ({ adapterId, toolName, arguments: toolArguments, confirmExternal, projectId }) => {
+    try {
+      const result = await fabricGateway.callTool({
+        adapterId, toolName, arguments: toolArguments, access: "external",
+        confirmExternal, ...(projectId ? { projectId } : {})
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "fabric_tool_external", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Upstream MCP external operation failed or was denied by policy." }] };
+    }
+  });
+
   server.registerTool("omega_fabric_execute_tool", {
     description: "Call a declared destructive upstream MCP tool only with destructiveHint=true and explicit confirmDestructive=true. Use this for high-risk build, delete, publish or runtime actions.",
     inputSchema: {
