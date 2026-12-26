@@ -37,7 +37,7 @@ HTTP upstreams use Streamable HTTP MCP. Only HTTPS or loopback HTTP is accepted.
 
 | Service | Endpoint | Token |
 |---|---|---|
-| Shared Unity/Unreal/Godot | `OMEGA_GAMEDEV_MCP_URL` | `OMEGA_GAMEDEV_MCP_TOKEN` |
+| Shared Unity/Unreal/Godot (`/p/<8-hex-pin>` required) | `OMEGA_GAMEDEV_MCP_URL` | `OMEGA_GAMEDEV_MCP_TOKEN` |
 | Unity Python alternative | `OMEGA_UNITY_PYTHON_MCP_URL` | `OMEGA_UNITY_PYTHON_MCP_TOKEN` |
 | Blender | `OMEGA_BLENDER_MCP_URL` | `OMEGA_BLENDER_MCP_TOKEN` |
 | Houdini | `OMEGA_HOUDINI_MCP_URL` | `OMEGA_HOUDINI_MCP_TOKEN` |
@@ -77,7 +77,7 @@ Missing safety annotations never grant read or write access. Open-world operatio
 
 - Upstream tool discovery is bounded to 256 tools and 512 KiB of schemas.
 - Tool arguments are bounded to 256 KiB; serialized results are bounded to 1 MiB.
-- Calls are serialized by adapter and caller-supplied project key through OMEGA's bounded scheduler. The project key is a scheduling boundary, not a proof of editor project identity.
+- Calls are serialized by adapter and caller-supplied project key through OMEGA's bounded scheduler. For `gamedev-shared`, that key must exactly match the project pin embedded in the endpoint path; the upstream independently uses that path pin for strict editor-instance routing.
 - Upstream deadlines are bounded by OMEGA's configured default deadline (maximum 120 seconds).
 - The gateway does not blindly retry mutations or unknown outcomes.
 - Per-call clients are closed after each operation. There is no shared session pool in this baseline.
