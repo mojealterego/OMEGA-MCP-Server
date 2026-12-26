@@ -121,7 +121,7 @@ export function validateMcpEndpoint(value: string | undefined): string | undefin
     if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined;
     if (parsed.protocol === "https:") return parsed.toString();
     if (parsed.protocol !== "http:") return undefined;
-    const host = parsed.hostname.replace(/^\\[|\\]$/g, "").toLowerCase();
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     if (host === "localhost" || host === "127.0.0.1" || host === "::1" || (isIP(host) === 6 && host === "::1")) {
       return parsed.toString();
     }
