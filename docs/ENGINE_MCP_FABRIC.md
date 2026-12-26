@@ -38,11 +38,13 @@ OMEGA is the capability/security plane. It must not replace the engine-native pl
 ## Delivery sequence
 
 - EFM-001 — inventory and immutable engine capability catalog.
-- EFM-002 — authenticated MCP upstream client lifecycle, health checks, bounded discovery and tool proxy.
+- EFM-002 — authenticated MCP upstream client lifecycle, bounded discovery and scoped tool proxy (gateway implementation added; live upstream E2E still required).
 - EFM-003 — Unity + Unreal + Godot shared-host integration and contract tests.
 - EFM-004 — Unity Python adapter with protocol parity tests and isolated session routing.
 - EFM-005 — GDevelop MCP plugin/server and editor-side contract.
 - EFM-006 — cross-engine project identity, asset provenance, build/test orchestration and rollback.
 - EFM-007 — resilience, red-team, load, soak and performance gates.
 
-Only EFM-001 is delivered by the current change. No engine endpoint is connected merely by adding its catalog entry.
+EFM-001 and the gateway implementation for EFM-002 are present in source. EFM-003 and EFM-004 still require live engine hosts, editor plugins and protocol-level contract tests. Blender and Houdini have separate catalog and endpoint slots, but their plugins/hosts are not supplied by this repository. No engine endpoint is connected merely by adding its catalog entry.
+
+See [UNIFIED_FABRIC_ARCHITECTURE.md](./UNIFIED_FABRIC_ARCHITECTURE.md) for the complete gateway, GameDev Agent, mathematical catalog, authorization and operation-limit design.
