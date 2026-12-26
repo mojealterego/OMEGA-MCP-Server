@@ -32,7 +32,7 @@ describe("fabric adapter catalog", () => {
 
   it("never exposes endpoint or credential values in its catalog", () => {
     const catalog = getFabricCatalog({
-      OMEGA_GAMEDEV_MCP_URL: "https://private.example/mcp",
+      OMEGA_GAMEDEV_MCP_URL: "https://private.example/p/0123abcd",
       OMEGA_GAMEDEV_MCP_TOKEN: "private-token-value-that-is-at-least-32-chars"
     });
     const serialized = JSON.stringify(catalog);
