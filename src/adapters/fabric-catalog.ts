@@ -113,16 +113,21 @@ export function isFabricAdapterId(value: string): value is (typeof FABRIC_ADAPTE
   return ADAPTER_IDS.has(value);
 }
 
-export function hasProjectPinnedMcpPath(value: string | undefined): boolean {
+export function getMcpProjectPin(value: string | undefined): string | undefined {
   const validated = validateMcpEndpoint(value);
-  if (!validated) return false;
+  if (!validated) return undefined;
   const segments = new URL(validated).pathname.split("/").filter(Boolean);
+  let pin: string | undefined;
   for (let index = 0; index + 1 < segments.length; index++) {
     if (segments[index]?.toLowerCase() === "p" && /^[a-fA-F0-9]{8}$/.test(segments[index + 1] ?? "")) {
-      return true;
+      pin = (segments[index + 1] ?? "").toLowerCase();
     }
   }
-  return false;
+  return pin;
+}
+
+export function hasProjectPinnedMcpPath(value: string | undefined): boolean {
+  return getMcpProjectPin(value) !== undefined;
 }
 
 export function validateMcpEndpoint(value: string | undefined): string | undefined {
