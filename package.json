@@ -21,13 +21,13 @@
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
     "zod": "^4.0.0",
-    "@modelcontextprotocol/node": "^2.1.2"
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/client": "^2.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "tsx": "^4.20.0",
     "typescript": "^6.0.0",
-    "vitest": "^3.2.0",
-    "@modelcontextprotocol/client": "^2.5.0"
+    "vitest": "^3.2.0"
   }
 }
