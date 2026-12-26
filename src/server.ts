@@ -148,7 +148,7 @@ export function createOmegaMcpServer(
     description: "Discover tools from a configured and authenticated upstream MCP adapter. Tool names and schemas are bounded; listing does not execute tools.",
     inputSchema: {
       adapterId: z.enum(fabricAdapterIds),
-      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional().describe("For gamedev-shared, required and must exactly match the eight-hex project pin in OMEGA_GAMEDEV_MCP_URL /p/<pin>.")
     },
     ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricReadScope })
   }, async ({ adapterId, projectId }) => {
@@ -167,7 +167,7 @@ export function createOmegaMcpServer(
       adapterId: z.enum(fabricAdapterIds),
       toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
       arguments: z.record(z.string(), z.unknown()).default({}),
-      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional().describe("For gamedev-shared, required and must exactly match the eight-hex project pin in OMEGA_GAMEDEV_MCP_URL /p/<pin>.")
     },
     ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricReadScope })
   }, async ({ adapterId, toolName, arguments: toolArguments, projectId }) => {
@@ -188,7 +188,7 @@ export function createOmegaMcpServer(
       adapterId: z.enum(fabricAdapterIds),
       toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
       arguments: z.record(z.string(), z.unknown()).default({}),
-      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional().describe("For gamedev-shared, required and must exactly match the eight-hex project pin in OMEGA_GAMEDEV_MCP_URL /p/<pin>.")
     },
     ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricWriteScope })
   }, async ({ adapterId, toolName, arguments: toolArguments, projectId }) => {
@@ -211,7 +211,7 @@ export function createOmegaMcpServer(
       toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
       arguments: z.record(z.string(), z.unknown()).default({}),
       confirmExternal: z.boolean().default(false),
-      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional().describe("For gamedev-shared, required and must exactly match the eight-hex project pin in OMEGA_GAMEDEV_MCP_URL /p/<pin>.")
     },
     ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricExecuteScope })
   }, async ({ adapterId, toolName, arguments: toolArguments, confirmExternal, projectId }) => {
@@ -234,7 +234,7 @@ export function createOmegaMcpServer(
       toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
       arguments: z.record(z.string(), z.unknown()).default({}),
       confirmDestructive: z.boolean().default(false),
-      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional().describe("For gamedev-shared, required and must exactly match the eight-hex project pin in OMEGA_GAMEDEV_MCP_URL /p/<pin>.")
     },
     ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricExecuteScope })
   }, async ({ adapterId, toolName, arguments: toolArguments, confirmDestructive, projectId }) => {
