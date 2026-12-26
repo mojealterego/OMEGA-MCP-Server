@@ -92,7 +92,7 @@ export function createOmegaMcpServer(
   }));
 
   server.registerTool("omega_engine_catalog", {
-    description: "List verified game-engine MCP integrations, their host topology, capability families and endpoint configuration state. This is discovery only; it does not claim that an editor session is connected.",
+    description: "List game-engine adapter metadata and syntactically configured endpoints. This is discovery only; no endpoint or editor session is claimed connected.",
     inputSchema: {},
     ...(transportMode === "stdio" ? {} : {
       scopeChallenge: () => hasRequiredScopes(authInfo, ["mcp.invoke", "runtime.read"])
