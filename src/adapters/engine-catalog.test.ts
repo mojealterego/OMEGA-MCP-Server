@@ -13,11 +13,18 @@ describe("getEngineCatalog", () => {
   });
 
   it("maps Unity, Unreal and Godot to the shared GameDev MCP host", () => {
-    const catalog = getEngineCatalog({ OMEGA_GAMEDEV_MCP_URL: "http://127.0.0.1:8080/mcp" });
+    const catalog = getEngineCatalog({ OMEGA_GAMEDEV_MCP_URL: "http://127.0.0.1:8080/p/0123abcd" });
     for (const id of ["unity", "unreal", "godot"] as const) {
       expect(catalog.find(engine => engine.id === id)?.status).toBe("shared_host_configured_unverified");
     }
     expect(catalog.find(engine => engine.id === "gdevelop")?.status).toBe("plugin_missing");
+  });
+
+  it("rejects a shared engine host without a project pin", () => {
+    const catalog = getEngineCatalog({ OMEGA_GAMEDEV_MCP_URL: "http://127.0.0.1:8080/" });
+    for (const id of ["unity", "unreal", "godot"] as const) {
+      expect(catalog.find(engine => engine.id === id)?.status).toBe("endpoint_not_configured");
+    }
   });
 
   it("supports the separate Unity Python MCP host without conflating it with the shared host", () => {
@@ -36,11 +43,11 @@ describe("getEngineCatalog", () => {
 
   it("accepts HTTPS endpoints and a separately configured GDevelop MCP adapter", () => {
     const catalog = getEngineCatalog({
-      OMEGA_GAMEDEV_MCP_URL: "https://engine-gateway.example/mcp",
+      OMEGA_GAMEDEV_MCP_URL: "https://engine-gateway.example/p/0123abcd",
       OMEGA_GDEVELOP_MCP_URL: "https://gdevelop-gateway.example/mcp"
     });
     expect(catalog.find(engine => engine.id === "unreal")?.endpointConfigured).toBe(true);
-    expect(catalog.find(engine => engine.id === "gdevelop")?.status).toBe("shared_host_configured_unverified");
+    expect(catalog.find(engine => engine.id === "gdevelop")?.status).toBe("independent_host_configured_unverified");
   });
 
   it("configures Blender and Houdini through separate host endpoints", () => {
