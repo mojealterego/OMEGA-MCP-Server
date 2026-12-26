@@ -1,3 +1,5 @@
+import { hasProjectPinnedMcpPath, validateMcpEndpoint } from "./fabric-catalog.js";
+
 export type EngineId = "unity" | "unreal" | "godot" | "gdevelop" | "blender" | "houdini";
 
 export type EngineAdapterStatus =
@@ -26,7 +28,7 @@ const ENGINE_DEFINITIONS: readonly Omit<EngineAdapterRecord, "status" | "endpoin
     canonicalPluginRepository: "https://github.com/mojealterego/Unity-MCP2",
     alternatePluginRepositories: ["https://github.com/mojealterego/unity-mcp"],
     capabilities: ["editor", "scenes", "gameobjects", "components", "assets", "scripts", "tests", "profiler", "screenshots"],
-    notes: "Unity-MCP2 consumes the shared GameDev MCP host. The Python unity-mcp fork is a separate FastMCP/WebSocket architecture and must remain a separately selected adapter."
+    notes: "Unity-MCP2 is the account fork of IvanMurzak/Unity-MCP and consumes the shared GameDev MCP host. The Python unity-mcp fork is a separate FastMCP architecture and must remain a separately selected adapter."
   },
   {
     id: "unreal",
@@ -35,16 +37,16 @@ const ENGINE_DEFINITIONS: readonly Omit<EngineAdapterRecord, "status" | "endpoin
     canonicalPluginRepository: "https://github.com/mojealterego/Unreal-MCP",
     alternatePluginRepositories: [],
     capabilities: ["editor", "actors", "components", "levels", "assets", "blueprints", "source", "screenshots", "runtime-opt-in"],
-    notes: "Unreal plugin uses its C++ bridge and .NET sidecar, then connects through the shared GameDev MCP host."
+    notes: "Unreal-MCP is the account fork of IvanMurzak/Unreal-MCP; its C++ editor plugin and .NET sidecar connect through the shared GameDev MCP host."
   },
   {
     id: "godot",
     displayName: "Godot",
     host: "gamedev-mcp-server",
-    canonicalPluginRepository: "https://github.com/mojealterego/Godot-AI-Tools-Template",
-    alternatePluginRepositories: ["https://github.com/mojealterego/godot-orchestrator"],
+    canonicalPluginRepository: "https://github.com/IvanMurzak/Godot-MCP",
+    alternatePluginRepositories: ["https://github.com/mojealterego/Godot-AI-Tools-Template"],
     capabilities: ["editor", "scenes", "nodes", "resources", "visual-scripting"],
-    notes: "The shared GameDev MCP host supports Godot plugins. Godot Orchestrator is a visual-scripting addon, not itself an MCP server."
+    notes: "The runtime plugin is the external IvanMurzak/Godot-MCP upstream. The account-owned Godot-AI-Tools-Template is only a source-only extension-authoring template, not the server. Godot Orchestrator is a separate visual-scripting addon."
   },
   {
     id: "blender",
@@ -75,31 +77,19 @@ const ENGINE_DEFINITIONS: readonly Omit<EngineAdapterRecord, "status" | "endpoin
   }
 ];
 
-function isSafeLocalOrHttpsEndpoint(value: string | undefined): boolean {
-  if (value === undefined || value.trim() === "") return false;
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol === "https:") return parsed.username === "" && parsed.password === "";
-    if (parsed.protocol !== "http:") return false;
-    return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1";
-  } catch {
-    return false;
-  }
-}
-
 export function getEngineCatalog(env: NodeJS.ProcessEnv = process.env): readonly EngineAdapterRecord[] {
-  const sharedEndpoint = isSafeLocalOrHttpsEndpoint(env.OMEGA_GAMEDEV_MCP_URL);
-  const unityPythonEndpoint = isSafeLocalOrHttpsEndpoint(env.OMEGA_UNITY_PYTHON_MCP_URL);
+  const sharedEndpoint = hasProjectPinnedMcpPath(env.OMEGA_GAMEDEV_MCP_URL);
+  const unityPythonEndpoint = validateMcpEndpoint(env.OMEGA_UNITY_PYTHON_MCP_URL) !== undefined;
 
   return Object.freeze(ENGINE_DEFINITIONS.map(definition => {
     const endpointConfigured = definition.id === "unity"
       ? sharedEndpoint || unityPythonEndpoint
       : definition.id === "gdevelop"
-        ? isSafeLocalOrHttpsEndpoint(env.OMEGA_GDEVELOP_MCP_URL)
+        ? validateMcpEndpoint(env.OMEGA_GDEVELOP_MCP_URL) !== undefined
         : definition.id === "blender"
-          ? isSafeLocalOrHttpsEndpoint(env.OMEGA_BLENDER_MCP_URL)
+          ? validateMcpEndpoint(env.OMEGA_BLENDER_MCP_URL) !== undefined
           : definition.id === "houdini"
-            ? isSafeLocalOrHttpsEndpoint(env.OMEGA_HOUDINI_MCP_URL)
+            ? validateMcpEndpoint(env.OMEGA_HOUDINI_MCP_URL) !== undefined
             : sharedEndpoint;
 
     let status: EngineAdapterStatus;
