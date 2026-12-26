@@ -10,6 +10,7 @@ import {
   getFabricCatalog,
   isFabricAdapterId,
   isFabricToolAllowed,
+  hasProjectPinnedMcpPath,
   validateMcpEndpoint,
   type FabricAdapterDefinition,
   type FabricToolAccess
@@ -248,8 +249,12 @@ export class FabricGateway {
       }
     }
 
-    const endpoint = validateMcpEndpoint(this.env[definition.endpointEnv ?? ""]);
+    const rawEndpoint = this.env[definition.endpointEnv ?? ""];
+    const endpoint = validateMcpEndpoint(rawEndpoint);
     if (!endpoint) throw new Error("Upstream endpoint is not configured or is unsafe");
+    if (definition.id === "gamedev-shared" && !hasProjectPinnedMcpPath(endpoint)) {
+      throw new Error("Shared GameDev MCP endpoint must contain a valid /p/<8-hex-project-pin> path");
+    }
     const token = this.env[definition.tokenEnv ?? ""];
     const parsed = new URL(endpoint);
     if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "[::1]") {
