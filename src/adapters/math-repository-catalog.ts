@@ -42,7 +42,7 @@ const SOURCE_FILE = "docs/MATH_REPOSITORY_CATALOG_SOURCE.md";
 const EXPECTED_SOURCE_SHA256 = "dc267979b77e6096840e39dcf12e15184af5cf8a4d44b45c923a4e0c95dfb146";
 
 function splitTableRow(line: string): string[] {
-  return line.trim().replace(/^\\|/, "").replace(/\\|$/, "").split("|").map(cell => cell.trim());
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
 }
 
 function validateSearch(input: MathRepositorySearch): { query: string; section: string; limit: number } {
@@ -62,19 +62,19 @@ export function parseMathRepositoryCatalog(markdown: string, sourceSha256 = EXPE
     throw new Error("Math repository source is invalid or exceeds 2 MiB");
   }
   if (!/^[a-f0-9]{64}$/.test(sourceSha256)) throw new Error("Math repository source digest is invalid");
-  const lines = markdown.split(/\\r?\\n/);
+  const lines = markdown.split(/\r?\n/);
   let section = "";
   const records: MathRepositoryRecord[] = [];
   for (const line of lines) {
-    const heading = /^(#{1,3})\\s+(.+)$/.exec(line);
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
     if (heading) {
       section = heading[2]?.trim() ?? "";
       continue;
     }
-    if (!line.startsWith("|") || /^\\|\\s*:?-{2,}/.test(line) || /Repozytorium\\s*\\|/.test(line)) continue;
+    if (!line.startsWith("|") || /^\|\s*:?-{2,}/.test(line) || /Repozytorium\s*\|/.test(line)) continue;
     const cells = splitTableRow(line);
-    if (cells.length !== 3 || !/^https:\\/\\//.test(cells[2] ?? "")) continue;
-    const name = (cells[0] ?? "").replace(/^\\*\\*(.*)\\*\\*$/, "$1").trim();
+    if (cells.length !== 3 || !/^https:\/\//.test(cells[2] ?? "")) continue;
+    const name = (cells[0] ?? "").replace(/^\*\*(.*)\*\*$/, "$1").trim();
     const description = cells[1] ?? "";
     const url = cells[2] ?? "";
     if (!name || !description || url.length > 2048) continue;
