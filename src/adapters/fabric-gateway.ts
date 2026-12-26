@@ -60,7 +60,7 @@ function adapterDefinition(id: string): FabricAdapterDefinition {
   return definition;
 }
 
-function allowedAgentEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+export function allowedAgentEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
   const result: Record<string, string> = { PYTHONUNBUFFERED: "1" };
   for (const name of SAFE_BASE_ENV) {
     const value = env[name];
@@ -80,7 +80,7 @@ function allowedAgentEnvironment(env: NodeJS.ProcessEnv): Record<string, string>
   return result;
 }
 
-async function validateGameDevAgentRoot(rawRoot: string | undefined): Promise<string> {
+export async function validateGameDevAgentRoot(rawRoot: string | undefined): Promise<string> {
   if (!rawRoot || rawRoot.trim() === "" || rawRoot.length > 2048 || !isAbsolute(rawRoot)) {
     throw new Error("GameDev Agent root must be configured as an absolute local path");
   }
