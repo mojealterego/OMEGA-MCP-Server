@@ -50,6 +50,15 @@ For local GameDev Agent, extract the reviewed package to a stable local director
 
 `OMEGA_MATH_REPOSITORY_CATALOG_PATH` optionally points to an alternative absolute Markdown catalog. Without it, OMEGA reads `docs/MATH_REPOSITORY_CATALOG_SOURCE.md`, the exact user-provided 144-entry source document, and checks its SHA-256 against the reviewed source snapshot.
 
+
+## 3a. Connecting the account's GameDev host fork
+
+The account's `mojealterego/GameDev-MCP-Server` is an Apache-2.0 fork of `IvanMurzak/GameDev-MCP-Server`, not a separate engine implementation. Its inspected project currently targets .NET 9 and references McpPlugin/McpPlugin.Server 8.6.0. The host exposes a Streamable HTTP MCP endpoint at the root path and bridges Unity, Unreal and Godot editor plugins over SignalR.
+
+For a local single-user installation, derive the project's actual pin and local port with the host's `configure --agent <id> --transport http --project <absolute-project-path>` command. That command writes a client configuration, so run it in the chosen engine project after selecting the desired agent. Reuse its reported pin/port and pinned URL; do not make up a pin or assume port 8080. The URL must have the form `http://127.0.0.1:<resolved-port>/p/<8-hex-pin>` (or the matching HTTPS host URL). Start the host with `--client-transport streamableHttp --port <resolved-port> --bind loopback --auth none`, and configure the editor plugin to use that same host and port. Set OMEGA's `OMEGA_GAMEDEV_MCP_URL` to the exact pinned URL. Each call to `gamedev-shared` must pass `projectId` equal to that pin. The generic scheduler key is not sent as routing data.
+
+One OMEGA instance currently supports one configured shared-engine project endpoint. Multi-project operation needs an explicit trusted project-to-endpoint map and separate isolation tests before it can be enabled.
+
 ## 4. Tools exposed by OMEGA
 
 | Tool | Purpose | HTTP scope |
