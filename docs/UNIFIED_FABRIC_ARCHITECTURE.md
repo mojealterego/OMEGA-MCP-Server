@@ -57,11 +57,12 @@ For local GameDev Agent, extract the reviewed package to a stable local director
 | `omega_fabric_catalog` | List adapters and configured/unverified/last connection state; no endpoints or secrets | `fabric.read` |
 | `omega_fabric_list_tools` | Discover upstream tool names, schemas and safety annotations | `fabric.read` |
 | `omega_fabric_read_tool` | Invoke only tools explicitly annotated `readOnlyHint: true` | `fabric.read` |
-| `omega_fabric_write_tool` | Invoke non-read-only tools only when both `readOnlyHint: false` and `destructiveHint: false` | `fabric.write` |
+| `omega_fabric_write_tool` | Invoke only explicitly non-destructive, non-open-world tools | `fabric.write` |
+| `omega_fabric_external_tool` | Invoke non-destructive tools annotated `openWorldHint: true`, with `confirmExternal: true` | `fabric.execute` |
 | `omega_fabric_execute_tool` | Invoke only tools explicitly annotated `destructiveHint: true`, with `confirmDestructive: true` | `fabric.execute` |
 | `omega_math_repository_catalog` | Search the 144 source-derived repository records | `fabric.read` |
 
-Missing safety annotations never grant read or write access. Destructive actions fail closed unless the upstream marks them destructive and the caller explicitly confirms. OMEGA does not invent or rewrite upstream tool schemas. The three fabric scopes are separate; an HTTP credential needs `mcp.invoke` plus the corresponding capability scope.
+Missing safety annotations never grant read or write access. Open-world operations (such as external model probes or agent runs) are isolated from ordinary writes and require explicit confirmation. Destructive actions fail closed unless the upstream marks them destructive and the caller explicitly confirms. OMEGA does not invent or rewrite upstream tool schemas. The three fabric scopes are separate; an HTTP credential needs `mcp.invoke` plus the corresponding capability scope.
 
 ## 5. Runtime limits and failure handling
 
