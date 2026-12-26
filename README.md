@@ -227,3 +227,69 @@ For Streamable HTTP clients, issue a credential with the required AETHER capabil
     npm run build
 
 AETHER unit tests cover idempotency, concurrent session mutations, durable state, evidence and claim validation, ordered phases, report integrity, GitHub/GitLab allowlisting, path traversal, bounded file decoding and optimistic write preconditions.
+
+
+## Unified GameDev, Engine and Mathematics Fabric
+
+OMEGA now includes a bounded upstream MCP gateway. It keeps Unity/Unreal/Godot engine-native plugins, the independent Unity Python MCP, the Awesome GameDev Agent, optional Blender/Houdini bridges, mathematical MCP services and asset/knowledge providers as separate upstream processes.
+
+- `omega_fabric_catalog` lists configured adapter slots without exposing endpoint URLs or credentials.
+- `omega_fabric_list_tools` discovers tools and their MCP safety annotations.
+- `omega_fabric_read_tool` permits only tools declared read-only.
+- `omega_fabric_write_tool` permits only explicitly non-destructive write/invoke tools.
+- `omega_fabric_execute_tool` requires a destructive annotation and `confirmDestructive=true`.
+- `omega_math_repository_catalog` searches the user-supplied 144-entry mathematics catalog. Entries remain catalog-only and unaudited until each repository is independently checked.
+
+The gateway uses the MCP TypeScript client, accepts HTTPS or loopback HTTP only, requires separate bearer tokens for remote HTTPS endpoints, restricts redirects to the same origin, bounds tool catalog/arguments/results, serializes operations by adapter/project key, and does not retry unknown or mutating outcomes. Credentials and remote exception bodies are never written to telemetry.
+
+### HTTP scopes
+
+For Streamable HTTP clients, issue `mcp.invoke` together with one of:
+- `fabric.read` — catalog, discovery, read-only calls and mathematics catalog.
+- `fabric.write` — explicitly non-destructive upstream operations, including the GameDev Agent's bounded planning/run tools.
+- `fabric.execute` — upstream tools marked destructive, only with explicit per-call confirmation.
+
+Existing health, runtime, credential and AETHER scopes are unchanged.
+
+### Configure upstream adapters
+
+Set the following environment variables in the deployment secret manager or protected environment. Never commit tokens.
+
+| Upstream | URL variable | Token variable |
+|---|---|---|
+| Shared Unity / Unreal / Godot host | `OMEGA_GAMEDEV_MCP_URL` | `OMEGA_GAMEDEV_MCP_TOKEN` |
+| Independent Unity Python | `OMEGA_UNITY_PYTHON_MCP_URL` | `OMEGA_UNITY_PYTHON_MCP_TOKEN` |
+| Blender | `OMEGA_BLENDER_MCP_URL` | `OMEGA_BLENDER_MCP_TOKEN` |
+| Houdini | `OMEGA_HOUDINI_MCP_URL` | `OMEGA_HOUDINI_MCP_TOKEN` |
+| GDevelop adapter (not supplied) | `OMEGA_GDEVELOP_MCP_URL` | `OMEGA_GDEVELOP_MCP_TOKEN` |
+| New Math Engine MCP | `OMEGA_MATH_MCP_URL` | `OMEGA_MATH_MCP_TOKEN` |
+| 3D asset service | `OMEGA_ASSET_MCP_URL` | `OMEGA_ASSET_MCP_TOKEN` |
+| Knowledge & Projects P17 | `OMEGA_KNOWLEDGE_MCP_URL` | `OMEGA_KNOWLEDGE_MCP_TOKEN` |
+
+HTTPS requires a dedicated bearer token of 32–4096 characters. Plain HTTP is accepted only for localhost/127.0.0.1/::1. URLs containing user information, query strings or fragments are rejected. A configured endpoint is not considered connected until an MCP operation succeeds.
+
+### Configure Awesome GameDev Agent
+
+Extract the reviewed plugin archive into a stable local directory and set:
+```bash
+export OMEGA_GAMEDEV_AGENT_ROOT="/absolute/path/to/awesome-gamedev-agent"
+```
+The gateway validates `plugin.json`, `runtime/server.py` and the 24-role registry before launching the fixed process `python3 -B -m runtime.server` with `shell=false`. It does not inherit the entire OMEGA environment. Optional provider variables can be forwarded by an explicit allowlist:
+```bash
+export OMEGA_GAMEDEV_AGENT_FORWARD_ENV="OPENAI_API_KEY,ANTHROPIC_API_KEY,GAMEDEV_AGENT_CONFIG"
+```
+Only those named variables are eligible for forwarding. The GameDev Agent remains a local stdio process; its skill catalog and safety annotations are exposed through the OMEGA gateway.
+
+### Mathematics source catalog
+
+The exact supplied Markdown source is stored at `docs/MATH_REPOSITORY_CATALOG_SOURCE.md`. The loader checks its pinned SHA-256, source size and 144-row count. To use a different catalog, set `OMEGA_MATH_REPOSITORY_CATALOG_PATH` to an absolute path; the alternative must still satisfy parser and record-count validation.
+
+### Verification
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+The gateway tests cover endpoint policy, safety annotations, package-root containment, role registry validation, environment allowlisting and mathematics catalog parsing. Actual engine/editor E2E tests require the corresponding Unity/Unreal/Godot/Blender/Houdini installations and their MCP plugins to be running. This repository does not claim those external sessions are already connected.
