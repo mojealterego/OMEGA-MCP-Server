@@ -84,6 +84,16 @@ describe("GameDev Agent environment boundary", () => {
     expect(() => allowedAgentEnvironment({
       OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "VALID,VALID"
     })).toThrow(/allowlist is invalid/);
+
+    expect(() => allowedAgentEnvironment({
+      NODE_OPTIONS: "--require attacker.js",
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "NODE_OPTIONS"
+    })).toThrow(/allowlist is invalid/);
+
+    expect(() => allowedAgentEnvironment({
+      PYTHONPATH: "/attacker",
+      OMEGA_GAMEDEV_AGENT_FORWARD_ENV: "PYTHONPATH"
+    })).toThrow(/allowlist is invalid/);
   });
 
   it("caps individual environment values and the allowlist size", () => {
