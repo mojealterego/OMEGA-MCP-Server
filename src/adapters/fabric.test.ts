@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FABRIC_ADAPTERS,
   getFabricCatalog,
+  hasProjectPinnedMcpPath,
   isFabricToolAllowed,
   validateMcpEndpoint
 } from "./fabric-catalog.js";
@@ -22,6 +23,11 @@ describe("fabric adapter catalog", () => {
     expect(validateMcpEndpoint("https://user:pass@mcp.example/mcp")).toBeUndefined();
     expect(validateMcpEndpoint("https://mcp.example/mcp?token=secret")).toBeUndefined();
     expect(validateMcpEndpoint("https://mcp.example/mcp#fragment")).toBeUndefined();
+    expect(hasProjectPinnedMcpPath("http://127.0.0.1:8080/p/0123abcd")).toBe(true);
+    expect(hasProjectPinnedMcpPath("https://mcp.example/p/0123abcd")).toBe(true);
+    expect(hasProjectPinnedMcpPath("http://127.0.0.1:8080/")).toBe(false);
+    expect(hasProjectPinnedMcpPath("http://127.0.0.1:8080/p/not-a-pin")).toBe(false);
+    expect(hasProjectPinnedMcpPath("https://user:pass@mcp.example/p/0123abcd")).toBe(false);
   });
 
   it("never exposes endpoint or credential values in its catalog", () => {
