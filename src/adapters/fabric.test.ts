@@ -58,6 +58,15 @@ describe("upstream tool policy", () => {
     expect(isFabricToolAllowed("write", { readOnlyHint: true, destructiveHint: false })).toBe(false);
   });
 
+  it("isolates open-world external operations from ordinary writes", () => {
+    const external = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+    expect(isFabricToolAllowed("write", external)).toBe(false);
+    expect(isFabricToolAllowed("external", external)).toBe(false);
+    expect(isFabricToolAllowed("external", external, true)).toBe(true);
+    expect(isFabricToolAllowed("external", { readOnlyHint: false, destructiveHint: false }, true)).toBe(false);
+    expect(isFabricToolAllowed("external", { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, true)).toBe(false);
+  });
+
   it("requires the destructive annotation and explicit confirmation for execute", () => {
     expect(isFabricToolAllowed("execute", { destructiveHint: true })).toBe(false);
     expect(isFabricToolAllowed("execute", { destructiveHint: true }, true)).toBe(true);
