@@ -18,9 +18,21 @@ This document separates source integration from a live editor connection. A repo
 | Blender | External candidate `ahujasid/blender-mcp` appears in the Knowledge-projects source index; no account-owned Blender MCP repo was confirmed | Optional isolated endpoint slot | No Blender MCP process/editor verified |
 | Houdini | Candidate appears in game-builder roadmap; no account-owned Houdini MCP repo was confirmed | Optional isolated endpoint slot | No Houdini MCP process/editor verified |
 | GDevelop | `mojealterego/GDevelop` is an engine source fork, not an MCP server | Placeholder endpoint slot only; not routable until a real server is deployed | No MCP adapter verified |
-| New Math Engine / Lean / CAS | Supplied 144-row repository catalog | Source catalog parser/search tool implemented; mathematical MCP service has a separate optional endpoint slot | Catalog parsed; no theorem prover/CAS service connected through OMEGA |
+| New Math Engine | Private `mojealterego/New-Math-Engine`; v64 release manifest and v65 acceptance ledger inspected | Dedicated local stdio MCP bridge added in `New-Math-Engine/integrations/omega-mcp/server.py`; OMEGA validates the checkout and launches only the fixed bridge | Source committed; root path not configured here; no local runtime or proof replay executed from OMEGA |
 | 3D Asset Pipeline | No complete owned MCP service identified in supplied materials | Optional endpoint slot | No asset worker verified |
 | Knowledge & Projects P17 | Existing separate repository/workflow | Optional endpoint slot | No endpoint configured in this environment |
+
+## Mathematics integration topology
+
+The exact user-supplied 144-entry Markdown catalog is a read-only index. The private `mojealterego/New-Math-Engine` is a separate executable repository and now owns a narrow local stdio bridge at `integrations/omega-mcp/server.py`. OMEGA starts it only from an absolute checkout path supplied as `OMEGA_NEW_MATH_ENGINE_ROOT`, after validating its README identity, exact v64 release identity, open v64 gate, v65 acceptance ledger and required runner/source files.
+
+The local bridge exposes only:
+- `new_math_engine_status`: exact v64 and v65 acceptance state, including missing base and suffix certificates.
+- `new_math_engine_run_v65_tests`: the fixed command `python -B src/msc2020-00a05/run_v65_checks.py --skip-replay`, bounded to 120 seconds and without network/provider credentials.
+
+This command explicitly skips proof replay. A passing test run is not proof acceptance. The actual New Math Engine source currently says v64 is `PARTIAL_G1`; v65 is `IN PROGRESS — NOT ACCEPTED`, with 22 foundation goals and 10 machine obligations still lacking accepted proof certificates. The bridge does not change those statuses.
+
+External Lean/CAS/math services are separate optional MCP endpoints under `math-remote`; the 144-entry repository catalog does not activate them.
 
 ## Actual shared GameDev host topology
 
