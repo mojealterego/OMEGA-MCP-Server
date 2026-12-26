@@ -10,9 +10,11 @@ import {
 describe("fabric adapter catalog", () => {
   it("keeps all integrations inactive until both endpoint and required authentication are configured", () => {
     const catalog = getFabricCatalog({});
-    expect(catalog).toHaveLength(9);
+    expect(catalog).toHaveLength(10);
     expect(catalog.every(item => item.status === "not_configured")).toBe(true);
     expect(catalog.find(item => item.id === "gamedev-agent")?.kind).toBe("local-stdio");
+    expect(catalog.find(item => item.id === "math-engine")?.kind).toBe("local-stdio");
+    expect(catalog.find(item => item.id === "math-remote")?.kind).toBe("streamable-http");
   });
 
   it("accepts HTTPS and loopback HTTP while rejecting unsafe endpoints", () => {
@@ -46,6 +48,7 @@ describe("fabric adapter catalog", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(FABRIC_ADAPTERS.some(item => item.domain === "math")).toBe(true);
     expect(FABRIC_ADAPTERS.some(item => item.domain === "assets")).toBe(true);
+    expect(FABRIC_ADAPTERS.filter(item => item.domain === "math")).toHaveLength(2);
   });
 });
 
