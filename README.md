@@ -246,8 +246,8 @@ The gateway uses the MCP TypeScript client, accepts HTTPS or loopback HTTP only,
 
 For Streamable HTTP clients, issue `mcp.invoke` together with one of:
 - `fabric.read` — catalog, discovery, read-only calls and mathematics catalog.
-- `fabric.write` — explicitly non-destructive upstream operations, including the GameDev Agent's bounded planning/run tools.
-- `fabric.execute` — upstream tools marked destructive, only with explicit per-call confirmation.
+- `fabric.write` — explicitly non-destructive, non-open-world upstream operations.
+- `fabric.execute` — open-world external operations with explicit confirmation, and destructive operations with separate explicit confirmation.
 
 Existing health, runtime, credential and AETHER scopes are unchanged.
 
