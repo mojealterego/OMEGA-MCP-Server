@@ -62,5 +62,6 @@ describe("upstream tool policy", () => {
     expect(isFabricToolAllowed("execute", { destructiveHint: true })).toBe(false);
     expect(isFabricToolAllowed("execute", { destructiveHint: true }, true)).toBe(true);
     expect(isFabricToolAllowed("execute", { readOnlyHint: false }, true)).toBe(false);
+    expect(isFabricToolAllowed("execute", { readOnlyHint: true, destructiveHint: true }, true)).toBe(false);
   });
 });
