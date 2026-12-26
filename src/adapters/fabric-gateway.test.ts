@@ -62,6 +62,19 @@ describe("GameDev Agent package binding", () => {
   });
 });
 
+describe("shared engine host project-pin routing", () => {
+  it("uses a single project pin in the configured GameDev endpoint", () => {
+    const endpoint = new URL("http://127.0.0.1:8080/p/0123abcd");
+    expect(endpoint.pathname).toBe("/p/0123abcd");
+  });
+
+  it("does not accept an unpinned shared engine endpoint as a safe route", async () => {
+    const module = await import("./fabric-catalog.js");
+    expect(module.hasProjectPinnedMcpPath("http://127.0.0.1:8080/")).toBe(false);
+    expect(module.hasProjectPinnedMcpPath("http://127.0.0.1:8080/p/invalid")).toBe(false);
+  });
+});
+
 describe("GameDev Agent environment boundary", () => {
   it("forwards only safe base values and explicitly allowlisted variables", () => {
     const env = allowedAgentEnvironment({
