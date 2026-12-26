@@ -8,6 +8,7 @@ import type { TelemetrySink } from "../core/telemetry.js";
 import {
   FABRIC_ADAPTERS,
   getFabricCatalog,
+  getMcpProjectPin,
   isFabricAdapterId,
   isFabricToolAllowed,
   hasProjectPinnedMcpPath,
@@ -191,6 +192,12 @@ export class FabricGateway {
     const definition = adapterDefinition(adapterId);
     if (projectId !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(projectId))) {
       throw new Error("Invalid project identity");
+    }
+    if (definition.id === "gamedev-shared") {
+      const configuredPin = getMcpProjectPin(this.env[definition.endpointEnv ?? ""]);
+      if (!configuredPin || projectId?.toLowerCase() !== configuredPin) {
+        throw new Error("Shared GameDev MCP calls require projectId equal to the configured endpoint's project pin");
+      }
     }
     const started = performance.now();
     try {
