@@ -15,6 +15,8 @@ import { AetherResearchEngine, JsonResearchStore, RESEARCH_PHASES } from "./rese
 import { createGitHubRepositoryAdapter } from "./research/github.js";
 import { renderResearchReportMarkdown } from "./research/report.js";
 import { createGitLabRepositoryAdapter } from "./research/gitlab.js";
+import { FabricGateway } from "./adapters/fabric-gateway.js";
+import { loadMathRepositoryCatalog, searchMathRepositoryCatalog } from "./adapters/math-repository-catalog.js";
 
 const config = loadConfig();
 const telemetry = new StderrTelemetry();
@@ -24,6 +26,8 @@ const adapters = new AdapterRegistry();
 const researchEngine = new AetherResearchEngine(new JsonResearchStore(process.env.AETHER_RESEARCH_STORE_PATH ?? ".omega-state/aether-research.json"));
 const repositoryAdapter = createGitHubRepositoryAdapter();
 const gitLabRepositoryAdapter = createGitLabRepositoryAdapter();
+const fabricGateway = new FabricGateway(scheduler, telemetry, process.env, config.defaultDeadlineMs);
+const fabricAdapterIds = ["gamedev-agent", "gamedev-shared", "unity-python", "blender", "houdini", "gdevelop", "math-engine", "asset-pipeline", "knowledge-projects"] as const;
 
 for (const id of ["server-cas", "ocaf", "knowledge-projects", "omega-x", "newgpt", "omnicore"]) {
   adapters.register({ id, capabilities: [], enabled: false, status: "not_implemented" });
@@ -110,6 +114,138 @@ export function createOmegaMcpServer(
       }))
     }) }]
   }));
+
+
+  const fabricReadScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "fabric.read"])
+    ? undefined : { scopes: ["mcp.invoke", "fabric.read"] as const };
+  const fabricWriteScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "fabric.write"])
+    ? undefined : { scopes: ["mcp.invoke", "fabric.write"] as const };
+  const fabricExecuteScope = () => hasRequiredScopes(authInfo, ["mcp.invoke", "fabric.execute"])
+    ? undefined : { scopes: ["mcp.invoke", "fabric.execute"] as const };
+
+  server.registerTool("omega_fabric_catalog", {
+    description: "Return the unified adapter and engine catalog. Only configuration status is shown; endpoint URLs and credentials are never disclosed and configured endpoints are not represented as connected.",
+    inputSchema: {},
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricReadScope })
+  }, async () => ({
+    content: [{ type: "text", text: JSON.stringify({
+      adapters: fabricGateway.catalog(),
+      engines: getEngineCatalog().map(engine => ({
+        id: engine.id,
+        displayName: engine.displayName,
+        host: engine.host,
+        status: engine.status,
+        endpointConfigured: engine.endpointConfigured,
+        canonicalPluginRepository: engine.canonicalPluginRepository,
+        alternatePluginRepositories: engine.alternatePluginRepositories,
+        capabilities: engine.capabilities,
+        notes: engine.notes
+      }))
+    }) }]
+  }));
+
+  server.registerTool("omega_fabric_list_tools", {
+    description: "Discover tools from a configured and authenticated upstream MCP adapter. Tool names and schemas are bounded; listing does not execute tools.",
+    inputSchema: {
+      adapterId: z.enum(fabricAdapterIds),
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricReadScope })
+  }, async ({ adapterId, projectId }) => {
+    try {
+      const result = await fabricGateway.listTools(adapterId, projectId);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "fabric_tool_discovery", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Upstream MCP tool discovery failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("omega_fabric_read_tool", {
+    description: "Call an upstream MCP tool only when it declares readOnlyHint=true and is not destructive. Arguments and results are size-limited.",
+    inputSchema: {
+      adapterId: z.enum(fabricAdapterIds),
+      toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+      arguments: z.record(z.string(), z.unknown()).default({}),
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricReadScope })
+  }, async ({ adapterId, toolName, arguments: toolArguments, projectId }) => {
+    try {
+      const result = await fabricGateway.callTool({
+        adapterId, toolName, arguments: toolArguments, access: "read", ...(projectId ? { projectId } : {})
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "fabric_tool_read", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Upstream MCP read failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("omega_fabric_write_tool", {
+    description: "Call an upstream MCP tool only when it explicitly declares readOnlyHint=false and destructiveHint=false. This scope includes bounded non-destructive GameDev Agent actions; destructive tools are denied.",
+    inputSchema: {
+      adapterId: z.enum(fabricAdapterIds),
+      toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+      arguments: z.record(z.string(), z.unknown()).default({}),
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricWriteScope })
+  }, async ({ adapterId, toolName, arguments: toolArguments, projectId }) => {
+    try {
+      const result = await fabricGateway.callTool({
+        adapterId, toolName, arguments: toolArguments, access: "write", ...(projectId ? { projectId } : {})
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "fabric_tool_write", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Upstream MCP write failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("omega_fabric_execute_tool", {
+    description: "Call a declared destructive upstream MCP tool only with destructiveHint=true and explicit confirmDestructive=true. Use this for high-risk build, delete, publish or runtime actions.",
+    inputSchema: {
+      adapterId: z.enum(fabricAdapterIds),
+      toolName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+      arguments: z.record(z.string(), z.unknown()).default({}),
+      confirmDestructive: z.boolean().default(false),
+      projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/).optional()
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricExecuteScope })
+  }, async ({ adapterId, toolName, arguments: toolArguments, confirmDestructive, projectId }) => {
+    try {
+      const result = await fabricGateway.callTool({
+        adapterId, toolName, arguments: toolArguments, access: "execute",
+        confirmDestructive, ...(projectId ? { projectId } : {})
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "fabric_tool_execute", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Upstream MCP execution failed or was denied by policy." }] };
+    }
+  });
+
+  server.registerTool("omega_math_repository_catalog", {
+    description: "Search the exact user-supplied mathematics repository catalog (144 entries). All entries remain catalog-only and unaudited until their source repositories are inspected and tested.",
+    inputSchema: {
+      query: z.string().trim().max(160).optional(),
+      section: z.string().trim().max(160).optional(),
+      membership: z.enum(["owned_candidate", "external"]).optional(),
+      mathematicalScope: z.enum(["direct", "support", "unclassified"]).optional(),
+      limit: z.number().int().min(1).max(100).default(25)
+    },
+    ...(transportMode === "stdio" ? {} : { scopeChallenge: fabricReadScope })
+  }, async input => {
+    try {
+      const catalog = await loadMathRepositoryCatalog();
+      const result = searchMathRepositoryCatalog(catalog, input);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      telemetry.emit({ event: "math_repository_catalog", outcome: "error" });
+      return { isError: true, content: [{ type: "text", text: "Mathematical repository catalog could not be loaded or validated." }] };
+    }
+  });
 
   if (transportMode === "streamable-http" && credentialManagerPort !== undefined) {
     server.registerTool("omega_credentials_list", {
