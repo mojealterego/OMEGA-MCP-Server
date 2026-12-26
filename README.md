@@ -236,7 +236,8 @@ OMEGA now includes a bounded upstream MCP gateway. It keeps Unity/Unreal/Godot e
 - `omega_fabric_catalog` lists configured adapter slots without exposing endpoint URLs or credentials.
 - `omega_fabric_list_tools` discovers tools and their MCP safety annotations.
 - `omega_fabric_read_tool` permits only tools declared read-only.
-- `omega_fabric_write_tool` permits only explicitly non-destructive write/invoke tools.
+- `omega_fabric_write_tool` permits only explicitly non-destructive, non-open-world write/invoke tools.
+- `omega_fabric_external_tool` requires `openWorldHint=true` and `confirmExternal=true` for agent runs and external model calls.
 - `omega_fabric_execute_tool` requires a destructive annotation and `confirmDestructive=true`.
 - `omega_math_repository_catalog` searches the user-supplied 144-entry mathematics catalog. Entries remain catalog-only and unaudited until each repository is independently checked.
 
@@ -257,7 +258,7 @@ Set the following environment variables in the deployment secret manager or prot
 
 | Upstream | URL variable | Token variable |
 |---|---|---|
-| Shared Unity / Unreal / Godot host | `OMEGA_GAMEDEV_MCP_URL` | `OMEGA_GAMEDEV_MCP_TOKEN` |
+| Shared Unity / Unreal / Godot host (strict `/p/<8-hex-pin>` path) | `OMEGA_GAMEDEV_MCP_URL` | `OMEGA_GAMEDEV_MCP_TOKEN` |
 | Independent Unity Python | `OMEGA_UNITY_PYTHON_MCP_URL` | `OMEGA_UNITY_PYTHON_MCP_TOKEN` |
 | Blender | `OMEGA_BLENDER_MCP_URL` | `OMEGA_BLENDER_MCP_TOKEN` |
 | Houdini | `OMEGA_HOUDINI_MCP_URL` | `OMEGA_HOUDINI_MCP_TOKEN` |
