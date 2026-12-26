@@ -2,11 +2,39 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { allowedAgentEnvironment, validateGameDevAgentRoot, FabricGateway } from "./fabric-gateway.js";
+import { allowedAgentEnvironment, validateGameDevAgentRoot, validateNewMathEngineRoot, FabricGateway } from "./fabric-gateway.js";
 import { BoundedScheduler } from "../core/scheduler.js";
 import { MemoryTelemetry } from "../core/telemetry.js";
 
 const temporaryRoots: string[] = [];
+
+async function createValidMathRepository() {
+  const root = await mkdtemp(join(tmpdir(), "omega-new-math-engine-"));
+  temporaryRoots.push(root);
+  await mkdir(join(root, "releases", "v64"), { recursive: true });
+  await mkdir(join(root, "releases", "v65"), { recursive: true });
+  await mkdir(join(root, "src", "msc2020-00a05"), { recursive: true });
+  await mkdir(join(root, "integrations", "omega-mcp"), { recursive: true });
+  await writeFile(join(root, "README.md"), "# New Math Engine\n");
+  await writeFile(join(root, "releases", "v64", "release.json"), JSON.stringify({
+    version: 64, msc: "00A05", status: "PARTIAL_G1", full_gate_exit: 2
+  }));
+  await writeFile(join(root, "src", "msc2020-00a05", "v64_gate.json"), JSON.stringify({
+    full_acceptance: false
+  }));
+  await writeFile(join(root, "releases", "v65", "EXECUTION_STATUS.md"),
+    "Status: IN PROGRESS — NOT ACCEPTED\nThere is still no machine proof certificate.\n");
+  for (const relative of [
+    "src/msc2020-00a05/run_v65_checks.py",
+    "src/msc2020-00a05/README.md",
+    "src/msc2020-00a05/pra65_task_queue.py",
+    "src/msc2020-00a05/pra65_machine_obligations.py",
+    "integrations/omega-mcp/server.py"
+  ]) {
+    await writeFile(join(root, relative), "# fixture\n");
+  }
+  return root;
+}
 
 async function createValidPackage() {
   const root = await mkdtemp(join(tmpdir(), "omega-gamedev-agent-"));
@@ -67,6 +95,44 @@ describe("GameDev Agent package binding", () => {
     await expect(validateGameDevAgentRoot(undefined)).rejects.toThrow(/absolute local path/);
     await expect(validateGameDevAgentRoot("relative/path")).rejects.toThrow(/absolute local path/);
     await expect(validateGameDevAgentRoot("/" + "x".repeat(2050))).rejects.toThrow(/absolute local path/);
+  });
+});
+
+describe("New Math Engine repository binding", () => {
+  it("accepts only the reviewed v64/v65 open-acceptance layout", async () => {
+    const root = await createValidMathRepository();
+    await expect(validateNewMathEngineRoot(root)).resolves.toBe(root);
+  });
+
+  it("rejects a repository that claims v64 full acceptance", async () => {
+    const root = await createValidMathRepository();
+    await writeFile(join(root, "src", "msc2020-00a05", "v64_gate.json"),
+      JSON.stringify({ full_acceptance: true }));
+    await expect(validateNewMathEngineRoot(root)).rejects.toThrow(/open-proof acceptance state/);
+  });
+
+  it("rejects a v65 ledger that no longer declares the open status", async () => {
+    const root = await createValidMathRepository();
+    await writeFile(join(root, "releases", "v65", "EXECUTION_STATUS.md"),
+      "Status: ACCEPTED\nA machine proof certificate exists.\n");
+    await expect(validateNewMathEngineRoot(root)).rejects.toThrow(/open-proof acceptance state/);
+  });
+
+  it("rejects required files that resolve outside the configured repository", async () => {
+    const root = await createValidMathRepository();
+    const outside = await mkdtemp(join(tmpdir(), "omega-math-outside-"));
+    temporaryRoots.push(outside);
+    const external = join(outside, "runner.py");
+    await writeFile(external, "# external\n");
+    await rm(join(root, "src", "msc2020-00a05", "run_v65_checks.py"));
+    await symlink(external, join(root, "src", "msc2020-00a05", "run_v65_checks.py"));
+    await expect(validateNewMathEngineRoot(root)).rejects.toThrow(/outside its root/);
+  });
+
+  it("rejects relative, missing and oversized repository roots", async () => {
+    await expect(validateNewMathEngineRoot(undefined)).rejects.toThrow(/absolute local path/);
+    await expect(validateNewMathEngineRoot("relative/path")).rejects.toThrow(/absolute local path/);
+    await expect(validateNewMathEngineRoot("/" + "x".repeat(2050))).rejects.toThrow(/absolute local path/);
   });
 });
 
